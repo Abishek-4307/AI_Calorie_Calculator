@@ -1,11 +1,12 @@
 import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, Leaf, Lock, Mail, User } from 'lucide-react'
+import { ArrowRight, Leaf, Loader2, Lock, Mail, User } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useApp } from '@/context/AppContext'
+import { api } from '@/services/api'
 import { toast } from 'sonner'
 
 export default function RegisterPage() {
@@ -19,8 +20,9 @@ export default function RegisterPage() {
     confirmPassword: '',
   })
   const [errors, setErrors] = useState({})
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     const nextErrors = {}
 
@@ -40,13 +42,25 @@ export default function RegisterPage() {
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
 
-    setProfile((prev) => ({
-      ...prev,
-      fullName: form.fullName.trim(),
-      email: form.email.trim(),
-    }))
-    toast.success('Account created! Welcome to NutriPulse.')
-    navigate('/dashboard')
+    setIsSubmitting(true)
+    try {
+      const response = await api.registerUser({
+        full_name: form.fullName.trim(),
+        email: form.email.trim(),
+        password: form.password,
+      })
+      setProfile((prev) => ({
+        ...prev,
+        fullName: response.user.full_name,
+        email: response.user.email,
+      }))
+      toast.success(response.message || 'Account created! Welcome to NutriPulse.')
+      navigate('/dashboard')
+    } catch (err) {
+      toast.error(err.message || 'Unable to register account.')
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -136,9 +150,18 @@ export default function RegisterPage() {
                 )}
               </div>
 
-              <Button type="submit" className="w-full" size="lg">
-                Create Account
-                <ArrowRight className="h-4 w-4" />
+              <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Creating Account...
+                  </>
+                ) : (
+                  <>
+                    Create Account
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </Button>
             </form>
 

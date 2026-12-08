@@ -1,26 +1,69 @@
-import React, { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Loader2, Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { FoodCard } from '@/components/FoodCard'
 import { FOOD_CATEGORIES, SAMPLE_FOODS } from '@/data/sampleFoods'
 import { useApp } from '@/context/AppContext'
+import { api } from '@/services/api'
 import { toast } from 'sonner'
+
+const IMAGE_BY_ID = Object.fromEntries(SAMPLE_FOODS.map((f) => [f.id, f.image]))
+const IMAGE_BY_CATEGORY = Object.fromEntries(SAMPLE_FOODS.map((f) => [f.category, f.image]))
+
+function normalizeFood(item) {
+  return {
+    id: item.id,
+    name: item.name,
+    category: item.category,
+    serving: item.serving_size || item.serving,
+    calories: item.calories,
+    protein: item.protein,
+    carbs: item.carbohydrates ?? item.carbs,
+    fat: item.fat,
+    fiber: item.fiber ?? 0,
+    image:
+      item.image ||
+      IMAGE_BY_ID[item.id] ||
+      IMAGE_BY_CATEGORY[item.category] ||
+      SAMPLE_FOODS[0].image,
+  }
+}
 
 export default function FoodDatabase() {
   const { addFoodToMeal } = useApp()
   const [searchQuery, setSearchQuery] = useState('')
   const [activeCategory, setActiveCategory] = useState('All')
+  const [foods, setFoods] = useState(SAMPLE_FOODS)
+  const [isLoading, setIsLoading] = useState(true)
 
-  const filteredFoods = useMemo(() => {
-    return SAMPLE_FOODS.filter((food) => {
-      const matchesCategory =
-        activeCategory === 'All' || food.category === activeCategory
-      const matchesSearch =
-        food.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        food.category.toLowerCase().includes(searchQuery.toLowerCase())
-      return matchesCategory && matchesSearch
-    })
+  useEffect(() => {
+    let active = true
+    setIsLoading(true)
+    api
+      .getFoods({ search: searchQuery, category: activeCategory })
+      .then((res) => {
+        if (!active) return
+        setFoods((res.foods || []).map(normalizeFood))
+      })
+      .catch(() => {
+        if (!active) return
+        const filtered = SAMPLE_FOODS.filter((food) => {
+          const matchesCategory =
+            activeCategory === 'All' || food.category === activeCategory
+          const matchesSearch =
+            food.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            food.category.toLowerCase().includes(searchQuery.toLowerCase())
+          return matchesCategory && matchesSearch
+        })
+        setFoods(filtered)
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [searchQuery, activeCategory])
 
   const handleAddToDiary = (food, mealName) => {
@@ -49,9 +92,10 @@ export default function FoodDatabase() {
         </div>
 
         <div className="flex items-center gap-2 text-sm text-slate-500">
+          {isLoading && <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />}
           <span>Showing</span>
           <Badge variant="soft" className="tabular-nums">
-            {filteredFoods.length} items
+            {foods.length} items
           </Badge>
         </div>
       </div>
@@ -78,7 +122,7 @@ export default function FoodDatabase() {
       </div>
 
       {/* Food Cards Grid */}
-      {filteredFoods.length === 0 ? (
+      {foods.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-12 text-center">
           <p className="font-display text-base font-semibold text-slate-800">
             No matching food items found
@@ -89,7 +133,7 @@ export default function FoodDatabase() {
         </div>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredFoods.map((food) => (
+          {foods.map((food) => (
             <FoodCard key={food.id} food={food} onAddToDiary={handleAddToDiary} />
           ))}
         </div>
@@ -97,4 +141,3 @@ export default function FoodDatabase() {
     </div>
   )
 }
-

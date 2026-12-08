@@ -1,20 +1,24 @@
 import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, Leaf, Lock, Mail } from 'lucide-react'
+import { ArrowRight, Leaf, Loader2, Lock, Mail } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useApp } from '@/context/AppContext'
+import { api } from '@/services/api'
 import { toast } from 'sonner'
 
 export default function LoginPage() {
   const navigate = useNavigate()
+  const { setProfile } = useApp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(true)
   const [errors, setErrors] = useState({})
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     const nextErrors = {}
 
@@ -28,8 +32,24 @@ export default function LoginPage() {
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
 
-    toast.success('Welcome back! Redirecting to your dashboard...')
-    navigate('/dashboard')
+    setIsSubmitting(true)
+    try {
+      const response = await api.loginUser({
+        email: email.trim(),
+        password,
+      })
+      setProfile((prev) => ({
+        ...prev,
+        fullName: response.user.full_name,
+        email: response.user.email,
+      }))
+      toast.success(response.message || 'Welcome back!')
+      navigate('/dashboard')
+    } catch (err) {
+      toast.error(err.message || 'Login failed. Please check your credentials.')
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -109,11 +129,25 @@ export default function LoginPage() {
                 </label>
               </div>
 
-              <Button type="submit" className="w-full" size="lg">
-                Login
-                <ArrowRight className="h-4 w-4" />
+              <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Signing in...
+                  </>
+                ) : (
+                  <>
+                    Login
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </Button>
             </form>
+
+            <p className="mt-4 rounded-xl bg-slate-50 px-3 py-2 text-center text-xs text-slate-500">
+              Demo account: <span className="font-medium text-slate-700">aarav.sharma@example.com</span> /{' '}
+              <span className="font-medium text-slate-700">password123</span>
+            </p>
 
             <div className="mt-6 text-center text-sm text-slate-500">
               Don&apos;t have an account?{' '}

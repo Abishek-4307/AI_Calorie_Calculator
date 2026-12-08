@@ -1,5 +1,5 @@
-import React, { useState } from 'react'
-import { Check, Save, User } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Check, Loader2, Save, User } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/select'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useApp } from '@/context/AppContext'
+import { api } from '@/services/api'
 import { toast } from 'sonner'
 
 const ACTIVITY_LEVELS = [
@@ -24,6 +25,39 @@ export default function Profile() {
   const { profile, setProfile } = useApp()
   const [form, setForm] = useState(profile)
   const [errors, setErrors] = useState({})
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSaving, setIsSaving] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    api
+      .getProfile()
+      .then((data) => {
+        if (!active) return
+        const mapped = {
+          fullName: data.name,
+          email: profile.email,
+          age: data.age,
+          gender: data.gender,
+          height: data.height,
+          currentWeight: data.current_weight,
+          targetWeight: data.target_weight,
+          activityLevel: data.activity_level,
+          fitnessGoal: data.fitness_goal,
+        }
+        setForm(mapped)
+        setProfile((prev) => ({ ...prev, ...mapped }))
+      })
+      .catch(() => {
+        // Fallback silently to context state if backend is offline
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const initials = form.fullName
     .split(' ')
@@ -32,7 +66,7 @@ export default function Profile() {
     .slice(0, 2)
     .toUpperCase()
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     const nextErrors = {}
 
@@ -52,14 +86,37 @@ export default function Profile() {
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
 
-    setProfile({
-      ...form,
-      age: Number(form.age),
-      height: Number(form.height),
-      currentWeight: Number(form.currentWeight),
-      targetWeight: Number(form.targetWeight),
-    })
-    toast.success('Profile updated successfully!')
+    setIsSaving(true)
+    try {
+      const response = await api.saveProfile({
+        name: form.fullName,
+        age: Number(form.age),
+        gender: form.gender,
+        height: Number(form.height),
+        current_weight: Number(form.currentWeight),
+        target_weight: Number(form.targetWeight),
+        activity_level: form.activityLevel,
+        fitness_goal: form.fitnessGoal,
+      })
+
+      const saved = response.profile
+      setProfile((prev) => ({
+        ...prev,
+        fullName: saved.name,
+        age: saved.age,
+        gender: saved.gender,
+        height: saved.height,
+        currentWeight: saved.current_weight,
+        targetWeight: saved.target_weight,
+        activityLevel: saved.activity_level,
+        fitnessGoal: saved.fitness_goal,
+      }))
+      toast.success(response.message || 'Profile updated successfully!')
+    } catch (err) {
+      toast.error(err.message || 'Failed to save profile to server.')
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -203,10 +260,27 @@ export default function Profile() {
               </div>
             </div>
 
-            <div className="flex justify-end border-t border-slate-100 pt-4">
-              <Button type="submit" size="lg">
-                <Save className="h-4 w-4" />
-                Save Profile
+            <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+              {isLoading ? (
+                <span className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                  Syncing profile from API...
+                </span>
+              ) : (
+                <span className="text-xs text-slate-400">Synced with FastAPI backend</span>
+              )}
+              <Button type="submit" size="lg" disabled={isSaving}>
+                {isSaving ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-4 w-4" />
+                    Save Profile
+                  </>
+                )}
               </Button>
             </div>
           </form>

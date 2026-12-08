@@ -11,6 +11,13 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+backend/.venv
+backend/uploads/*
+!backend/uploads/.gitkeep
+__pycache__/
+*.py[cod]
+.pytest_cache/
 
 # Editor directories and files
 .vscode/*

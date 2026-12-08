@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Calculator,
   Calendar,
   Flame,
+  Loader2,
   Plus,
   Scale,
   ScanLine,
@@ -31,6 +32,7 @@ import { CalorieChart } from '@/components/CalorieChart'
 import { AddFoodModal } from '@/components/AddFoodModal'
 import { MEAL_SECTIONS, useApp } from '@/context/AppContext'
 import { WEEKLY_CALORIE_DATA } from '@/data/dashboardData'
+import { api } from '@/services/api'
 import { toast } from 'sonner'
 
 const TODAY_FORMATTED = new Date().toLocaleDateString('en-US', {
@@ -41,11 +43,39 @@ const TODAY_FORMATTED = new Date().toLocaleDateString('en-US', {
 })
 
 export default function Dashboard() {
-  const { profile, targets, meals, totals, logWeight } = useApp()
+  const { profile, targets, setTargets, meals, totals, logWeight } = useApp()
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [selectedMeal, setSelectedMeal] = useState('Breakfast')
   const [weightModalOpen, setWeightModalOpen] = useState(false)
   const [weightInput, setWeightInput] = useState(String(profile.currentWeight))
+  const [isSyncingDashboard, setIsSyncingDashboard] = useState(true)
+  const [apiConnected, setApiConnected] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    api
+      .getDashboard()
+      .then((data) => {
+        if (!active) return
+        setTargets((prev) => ({
+          ...prev,
+          dailyCalories: data.daily_calorie_target,
+          protein: data.protein_target,
+          carbs: data.carbohydrate_target,
+          fat: data.fat_target,
+        }))
+        setApiConnected(true)
+      })
+      .catch(() => {
+        if (active) setApiConnected(false)
+      })
+      .finally(() => {
+        if (active) setIsSyncingDashboard(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [setTargets])
 
   const remainingCalories = Math.max(0, targets.dailyCalories - totals.calories)
   const overCalories = totals.calories > targets.dailyCalories ? totals.calories - targets.dailyCalories : 0
@@ -95,6 +125,16 @@ export default function Dashboard() {
                   Welcome back, {profile.fullName.split(' ')[0]}
                 </h2>
                 <Badge variant="soft">{profile.fitnessGoal}</Badge>
+                {isSyncingDashboard ? (
+                  <Badge variant="outline" className="gap-1 text-slate-500">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Syncing API
+                  </Badge>
+                ) : apiConnected ? (
+                  <Badge variant="outline" className="border-emerald-200 text-emerald-700">
+                    API Connected
+                  </Badge>
+                ) : null}
               </div>
               <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500">
                 <Calendar className="h-3.5 w-3.5 text-emerald-600" />

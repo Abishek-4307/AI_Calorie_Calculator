@@ -80,3 +80,4 @@ export function FoodCard({ food, onAddToDiary }) {
     </Card>
   )
 }
+

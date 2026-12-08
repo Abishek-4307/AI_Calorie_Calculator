@@ -1,71 +1,115 @@
-import React from 'react'
-import { Droplets, Flame, Wheat } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Droplets, Flame, Loader2, Wheat } from 'lucide-react'
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { Badge } from '@/components/ui/badge'
 import { useApp } from '@/context/AppContext'
+import { api } from '@/services/api'
 
 const COLORS = ['#16a34a', '#10b981', '#334155']
 
 export default function NutritionCalculator() {
   const { targets, totals } = useApp()
+  const [apiNutrition, setApiNutrition] = useState(null)
+  const [isLoading, setIsLoading] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    api
+      .getDailyNutrition()
+      .then((data) => {
+        if (active) setApiNutrition(data)
+      })
+      .catch(() => {
+        // Fallback to local context values
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const calorieTarget = apiNutrition?.calorie_target ?? targets.dailyCalories
+  const proteinTarget = apiNutrition?.protein_target ?? targets.protein
+  const carbsTarget = apiNutrition?.carbohydrate_target ?? targets.carbs
+  const fatTarget = apiNutrition?.fat_target ?? targets.fat
+  const fiberTarget = apiNutrition?.fiber_target ?? targets.fiber
+  const waterTarget = apiNutrition?.water_target ?? targets.waterLiters
 
   const nutritionCards = [
     {
       title: 'Daily Calories',
-      consumed: totals.calories,
-      target: targets.dailyCalories,
+      consumed: apiNutrition?.calories ?? totals.calories,
+      target: calorieTarget,
       unit: 'kcal',
       color: 'bg-emerald-600',
     },
     {
       title: 'Protein Target',
-      consumed: totals.protein,
-      target: targets.protein,
+      consumed: apiNutrition?.protein ?? totals.protein,
+      target: proteinTarget,
       unit: 'g',
       color: 'bg-emerald-600',
     },
     {
       title: 'Carbohydrate Target',
-      consumed: totals.carbs,
-      target: targets.carbs,
+      consumed: apiNutrition?.carbohydrates ?? totals.carbs,
+      target: carbsTarget,
       unit: 'g',
       color: 'bg-emerald-500',
     },
     {
       title: 'Fat Target',
-      consumed: totals.fat,
-      target: targets.fat,
+      consumed: apiNutrition?.fat ?? totals.fat,
+      target: fatTarget,
       unit: 'g',
       color: 'bg-slate-700',
     },
     {
       title: 'Fiber Target',
-      consumed: 21,
-      target: targets.fiber,
+      consumed: apiNutrition?.fiber ?? 21,
+      target: fiberTarget,
       unit: 'g',
       color: 'bg-teal-600',
     },
     {
       title: 'Water Target',
-      consumed: targets.waterConsumedLiters,
-      target: targets.waterLiters,
+      consumed: apiNutrition?.water ?? targets.waterConsumedLiters,
+      target: waterTarget,
       unit: 'L',
       color: 'bg-sky-600',
     },
   ]
 
   const macroDistributionData = [
-    { name: 'Protein (kcal)', value: targets.protein * 4, grams: targets.protein },
-    { name: 'Carbs (kcal)', value: targets.carbs * 4, grams: targets.carbs },
-    { name: 'Fat (kcal)', value: targets.fat * 9, grams: targets.fat },
+    { name: 'Protein (kcal)', value: proteinTarget * 4, grams: proteinTarget },
+    { name: 'Carbs (kcal)', value: carbsTarget * 4, grams: carbsTarget },
+    { name: 'Fat (kcal)', value: fatTarget * 9, grams: fatTarget },
   ]
 
   const totalMacroCalories = macroDistributionData.reduce((acc, item) => acc + item.value, 0)
 
   return (
     <div className="space-y-6">
+      <div className="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white px-5 py-3.5 shadow-xs">
+        <p className="text-sm text-slate-600">
+          {apiNutrition?.note || 'Daily nutrition targets and sample intake summary.'}
+        </p>
+        {isLoading ? (
+          <Badge variant="outline" className="gap-1.5">
+            <Loader2 className="h-3 w-3 animate-spin text-emerald-600" />
+            Loading API...
+          </Badge>
+        ) : apiNutrition ? (
+          <Badge variant="soft">Synced with FastAPI</Badge>
+        ) : (
+          <Badge variant="secondary">Offline Preview</Badge>
+        )}
+      </div>
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {nutritionCards.map((item) => {
           const pct = Math.min(100, Math.round((item.consumed / item.target) * 100))
@@ -181,21 +225,21 @@ export default function NutritionCalculator() {
                 <Flame className="mx-auto h-4 w-4 text-emerald-600" />
                 <p className="mt-1 text-xs font-medium text-slate-600">Target</p>
                 <p className="font-display text-sm font-bold text-slate-900 tabular-nums">
-                  {targets.dailyCalories} kcal
+                  {calorieTarget} kcal
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 p-3 text-center">
                 <Wheat className="mx-auto h-4 w-4 text-emerald-600" />
                 <p className="mt-1 text-xs font-medium text-slate-600">Fiber</p>
                 <p className="font-display text-sm font-bold text-slate-900 tabular-nums">
-                  {targets.fiber}g / day
+                  {fiberTarget}g / day
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 p-3 text-center">
                 <Droplets className="mx-auto h-4 w-4 text-sky-600" />
                 <p className="mt-1 text-xs font-medium text-slate-600">Hydration</p>
                 <p className="font-display text-sm font-bold text-slate-900 tabular-nums">
-                  {targets.waterLiters}L / day
+                  {waterTarget}L / day
                 </p>
               </div>
             </div>
@@ -205,4 +249,3 @@ export default function NutritionCalculator() {
     </div>
   )
 }
-

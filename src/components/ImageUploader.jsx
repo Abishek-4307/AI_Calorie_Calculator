@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Camera, ImagePlus, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { Camera, ImagePlus, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
@@ -37,13 +37,12 @@ export function ImageUploader({
   const processFile = (file) => {
     if (!file) return
     if (!file.type.startsWith('image/')) {
-      toast.error('Please upload a valid image file (JPG, PNG, WEBP).')
+      toast.error('Please upload a valid image file (JPG, JPEG, or PNG).')
       return
     }
     const reader = new FileReader()
     reader.onload = () => {
-      onImageSelect(reader.result)
-      toast.success('Meal image loaded and ready to analyze.')
+      onImageSelect(reader.result, file)
     }
     reader.readAsDataURL(file)
   }
@@ -91,9 +90,13 @@ export function ImageUploader({
     const ctx = canvas.getContext('2d')
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
     const dataUrl = canvas.toDataURL('image/png')
-    stopCamera()
-    onImageSelect(dataUrl)
-    toast.success('Photo captured! Click "Analyze Food" to inspect nutrition.')
+    canvas.toBlob((blob) => {
+      const capturedFile = blob
+        ? new File([blob], `camera-capture-${Date.now()}.png`, { type: 'image/png' })
+        : null
+      stopCamera()
+      onImageSelect(dataUrl, capturedFile)
+    }, 'image/png')
   }
 
   return (
@@ -152,8 +155,12 @@ export function ImageUploader({
                 Replace
               </Button>
               <Button type="button" onClick={onAnalyze} disabled={isAnalyzing}>
-                <Sparkles className="h-4 w-4" />
-                {isAnalyzing ? 'Analyzing Meal...' : 'Analyze Food'}
+                {isAnalyzing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                {isAnalyzing ? 'Uploading & Checking...' : 'Analyze Food'}
               </Button>
             </div>
           </div>
@@ -180,7 +187,7 @@ export function ImageUploader({
             Drag & drop your meal photo here
           </h3>
           <p className="mt-1 max-w-sm text-sm text-slate-500">
-            Supports JPG, PNG, or WEBP images. Or use your device camera to snap your plate directly.
+            Supports JPG, JPEG, or PNG images (max 5 MB). Or use your device camera to capture your plate.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -199,11 +206,10 @@ export function ImageUploader({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept=".jpg,.jpeg,.png,image/jpeg,image/png"
         onChange={handleFileChange}
         className="hidden"
       />
     </div>
   )
 }
-
