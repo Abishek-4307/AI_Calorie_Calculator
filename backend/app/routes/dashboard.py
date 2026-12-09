@@ -1,7 +1,7 @@
-"""Dashboard summary API endpoint backed by PostgreSQL food_diary and user calorie target."""
+"""Dashboard summary, meal distribution, weight overview, and recent activity API endpoints."""
 
-from datetime import datetime, time, timezone
-from fastapi import APIRouter, Depends, status
+from datetime import date as date_type, datetime, time, timezone
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,19 @@ from app.models.food_diary import FoodDiary
 from app.models.nutrition import NutritionGoal
 from app.models.profile import UserProfile
 from app.models.user import User
+from app.schemas.analytics_schema import (
+    DashboardMealsResponse,
+    DashboardSummaryV2Response,
+    DashboardWeightResponse,
+    RecentActivityResponse,
+)
 from app.schemas.food_schema import DashboardResponse
+from app.services.analytics_service import (
+    get_dashboard_summary_data,
+    get_meal_distribution_data,
+    get_recent_activity_data,
+    get_weight_overview_data,
+)
 from app.services.auth_context import get_current_user
 from app.services.calorie_service import (
     CalorieCalculationError,
@@ -91,3 +103,71 @@ def get_dashboard_summary(
         fat_consumed=round(sum(e.total_fat for e in entries), 1),
         fat_target=nutrition_goal.fat_grams if nutrition_goal else 68.0,
     )
+
+
+@router.get(
+    "/summary",
+    response_model=DashboardSummaryV2Response,
+    status_code=status.HTTP_200_OK,
+    summary="Get detailed Phase 11 dashboard summary",
+    description="Returns calorie, protein, carb, fat, and fiber targets vs consumed values for a date or custom date range using SQL aggregation.",
+)
+def get_dashboard_summary_v2(
+    date: date_type | None = Query(default=None, description="Target date YYYY-MM-DD"),
+    start_date: date_type | None = Query(default=None, description="Optional range start YYYY-MM-DD"),
+    end_date: date_type | None = Query(default=None, description="Optional range end YYYY-MM-DD"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return DashboardSummaryV2Response(
+        **get_dashboard_summary_data(db, current_user, date, start_date, end_date)
+    )
+
+
+@router.get(
+    "/meals",
+    response_model=DashboardMealsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get meal-wise calorie and macro distribution",
+    description="Groups calories and macronutrients across Breakfast, Lunch, Snacks, and Dinner for the selected date or range.",
+)
+def get_dashboard_meals(
+    date: date_type | None = Query(default=None, description="Target date YYYY-MM-DD"),
+    start_date: date_type | None = Query(default=None, description="Optional range start YYYY-MM-DD"),
+    end_date: date_type | None = Query(default=None, description="Optional range end YYYY-MM-DD"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return DashboardMealsResponse(
+        **get_meal_distribution_data(db, current_user, date, start_date, end_date)
+    )
+
+
+@router.get(
+    "/weight",
+    response_model=DashboardWeightResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get user weight progress overview",
+    description="Returns chronological WeightHistory records, total weight change, and remaining distance to target weight.",
+)
+def get_dashboard_weight(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return DashboardWeightResponse(**get_weight_overview_data(db, current_user))
+
+
+@router.get(
+    "/recent",
+    response_model=RecentActivityResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get paginated recent food diary activity",
+    description="Returns latest logged food entries for the authenticated user with pagination.",
+)
+def get_dashboard_recent_activity(
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=8, ge=1, le=50),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return RecentActivityResponse(**get_recent_activity_data(db, current_user, page=page, limit=limit))

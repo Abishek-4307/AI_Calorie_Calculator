@@ -79,6 +79,23 @@ export const api = {
 
   getDashboard: () => http.get('/api/dashboard'),
 
+  getDashboardSummary: (params = {}) => http.get('/api/dashboard/summary', { params }),
+
+  getDashboardMeals: (params = {}) => http.get('/api/dashboard/meals', { params }),
+
+  getDashboardWeight: () => http.get('/api/dashboard/weight'),
+
+  getDashboardRecent: ({ page = 1, limit = 8 } = {}) =>
+    http.get('/api/dashboard/recent', { params: { page, limit } }),
+
+  getWeeklyAnalytics: (startDate = '') =>
+    http.get('/api/analytics/weekly', { params: startDate ? { start_date: startDate } : {} }),
+
+  getMonthlyAnalytics: ({ year, month } = {}) =>
+    http.get('/api/analytics/monthly', {
+      params: year && month ? { year, month } : {},
+    }),
+
   getFoods: ({ search = '', category = '', page = 1, page_size = 24 } = {}) => {
     const params = { page, page_size }
     if (search.trim()) params.search = search.trim()
@@ -111,9 +128,21 @@ export const api = {
 
   deleteFood: (foodId) => http.delete(`/api/foods/${encodeURIComponent(foodId)}`),
 
-  getDiary: (entryDate = '') => {
-    const params = entryDate ? { entry_date: entryDate } : {}
+  getDiary: (date = '') => {
+    const params = date ? { date } : {}
     return http.get('/api/diary', { params })
+  },
+
+  getDiarySummary: (date = '') => {
+    const params = date ? { date } : {}
+    return http.get('/api/diary/summary', { params })
+  },
+
+  getDiaryHistory: ({ start_date = '', end_date = '', page = 1, page_size = 30 } = {}) => {
+    const params = { page, page_size }
+    if (start_date) params.start_date = start_date
+    if (end_date) params.end_date = end_date
+    return http.get('/api/diary/history', { params })
   },
 
   addDiaryEntry: (payload) => http.post('/api/diary', payload),

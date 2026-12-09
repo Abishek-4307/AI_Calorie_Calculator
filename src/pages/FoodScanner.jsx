@@ -91,6 +91,7 @@ export default function FoodScanner() {
   const [portionPresets, setPortionPresets] = useState([])
   const [calculatedNutrition, setCalculatedNutrition] = useState(null)
   const [isCalculating, setIsCalculating] = useState(false)
+  const [isAddingToDiary, setIsAddingToDiary] = useState(false)
   const [selectedMeal, setSelectedMeal] = useState('Lunch')
 
   // Manual search fallback / override
@@ -291,22 +292,32 @@ export default function FoodScanner() {
   }
 
   const handleAddToDiary = async () => {
-    if (!activeFood || !calculatedNutrition) return
+    if (!activeFood || !calculatedNutrition || isAddingToDiary) return
     const qtyGrams = Number(calculatedNutrition.quantity_grams || gramsInput || 100)
     const baseGrams = activeFood.default_serving_size || 100
     const multiplier = Math.round((qtyGrams / baseGrams) * 100) / 100
 
-    await addFoodToMeal(selectedMeal, {
-      food_id: activeFood.food_id,
-      name: activeFood.food_name,
-      calories: calculatedNutrition.calories,
-      protein: calculatedNutrition.protein,
-      carbs: calculatedNutrition.carbohydrates,
-      fat: calculatedNutrition.fat,
-      fiber: calculatedNutrition.fiber,
-      serving: `${qtyGrams} g`,
-      quantityMultiplier: multiplier > 0 ? multiplier : 1,
-    })
+    setIsAddingToDiary(true)
+    try {
+      await addFoodToMeal(selectedMeal, {
+        food_id: activeFood.food_id,
+        name: activeFood.food_name,
+        calories: calculatedNutrition.calories,
+        protein: calculatedNutrition.protein,
+        carbs: calculatedNutrition.carbohydrates,
+        fat: calculatedNutrition.fat,
+        fiber: calculatedNutrition.fiber,
+        quantity_grams: qtyGrams,
+        serving: `${qtyGrams} g`,
+        quantityMultiplier: multiplier > 0 ? multiplier : 1,
+        source: 'ai_food_scanner',
+      })
+      toast.success(`Added ${activeFood.food_name} (${qtyGrams} g) to ${selectedMeal}`)
+    } catch (err) {
+      toast.error(err?.message || 'Unable to save entry to Food Diary.')
+    } finally {
+      setIsAddingToDiary(false)
+    }
   }
 
   const modelLoaded = Boolean(scannerStatus?.model_loaded)
@@ -888,11 +899,15 @@ export default function FoodScanner() {
                     <Button
                       type="button"
                       className="w-full"
-                      disabled={!calculatedNutrition}
+                      disabled={!calculatedNutrition || isAddingToDiary}
                       onClick={handleAddToDiary}
                     >
-                      <Plus className="h-4 w-4" />
-                      Add to Diary
+                      {isAddingToDiary ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Plus className="h-4 w-4" />
+                      )}
+                      {isAddingToDiary ? 'Adding...' : 'Add to Food Diary'}
                     </Button>
                   </div>
                 </div>

@@ -13,6 +13,10 @@ const AppContext = createContext(null)
 
 export const MEAL_SECTIONS = ['Breakfast', 'Lunch', 'Evening Snacks', 'Dinner']
 
+function todayIsoDate() {
+  return new Date().toISOString().slice(0, 10)
+}
+
 function emptyMealMap() {
   return {
     Breakfast: [],
@@ -23,6 +27,7 @@ function emptyMealMap() {
 }
 
 function mapDiaryEntry(entry) {
+  const grams = Number(entry.quantity_grams) || 100
   return {
     id: entry.entry_id,
     entry_id: entry.entry_id,
@@ -30,22 +35,37 @@ function mapDiaryEntry(entry) {
     meal_type: entry.meal_type,
     name: entry.food_name_snapshot,
     quantityValue: Number(entry.quantity) || 1,
+    quantityGrams: Math.round(grams * 10) / 10,
     servingSize: entry.serving_size_snapshot,
-    quantity: `${entry.quantity} × ${entry.serving_size_snapshot}`,
-    calories: Math.round(Number(entry.total_calories) || 0),
-    protein: Math.round(Number(entry.total_protein) || 0),
-    carbs: Math.round(Number(entry.total_carbohydrates) || 0),
-    fat: Math.round(Number(entry.total_fat) || 0),
-    fiber: Math.round(Number(entry.total_fiber) || 0),
+    quantity: `${Math.round(grams * 10) / 10} g`,
+    calories: Math.round((Number(entry.total_calories) || 0) * 10) / 10,
+    protein: Math.round((Number(entry.total_protein) || 0) * 10) / 10,
+    carbs: Math.round((Number(entry.total_carbohydrates) || 0) * 10) / 10,
+    fat: Math.round((Number(entry.total_fat) || 0) * 10) / 10,
+    fiber: Math.round((Number(entry.total_fiber) || 0) * 10) / 10,
+    source: entry.source || 'manual_search',
+    consumedAt: entry.consumed_at,
   }
+}
+
+function groupDiaryEntries(entries) {
+  const grouped = emptyMealMap()
+  ;(entries || []).forEach((entry) => {
+    const section = MEAL_SECTIONS.includes(entry.meal_type) ? entry.meal_type : 'Breakfast'
+    grouped[section].push(mapDiaryEntry(entry))
+  })
+  return grouped
 }
 
 export function AppProvider({ children }) {
   const { isAuthenticated, user } = useAuth()
 
   const [profile, setProfile] = useState(INITIAL_USER_PROFILE)
-  const [targets, setTargets] = useState(INITIAL_TARGETS)
+  const [targets, setTargets] = useState({ ...INITIAL_TARGETS, fiber: 30 })
   const [meals, setMeals] = useState(INITIAL_MEAL_LOG)
+  const [selectedDiaryDate, setSelectedDiaryDate] = useState(todayIsoDate)
+  const [diarySummary, setDiarySummary] = useState(null)
+  const [diaryLoading, setDiaryLoading] = useState(false)
   const [foodsCatalog, setFoodsCatalog] = useState(SAMPLE_FOODS)
   const [weightHistory, setWeightHistory] = useState(WEIGHT_HISTORY_DATA)
   const [settings, setSettings] = useState({
@@ -58,18 +78,55 @@ export function AppProvider({ children }) {
     compactMode: false,
   })
 
+  const loadDiaryForDate = useCallback(
+    async (dateStr = selectedDiaryDate) => {
+      if (!isAuthenticated) {
+        setMeals(emptyMealMap())
+        setDiarySummary(null)
+        return null
+      }
+      setDiaryLoading(true)
+      try {
+        const [diaryRes, summaryRes] = await Promise.all([
+          api.getDiary(dateStr),
+          api.getDiarySummary(dateStr),
+        ])
+        if (diaryRes?.entries) {
+          setMeals(groupDiaryEntries(diaryRes.entries))
+        }
+        if (summaryRes) {
+          setDiarySummary(summaryRes)
+          setTargets((prev) => ({
+            ...prev,
+            dailyCalories: summaryRes.daily_calorie_target,
+            protein: Math.round(summaryRes.protein?.target ?? prev.protein),
+            carbs: Math.round(summaryRes.carbohydrates?.target ?? prev.carbs),
+            fat: Math.round(summaryRes.fat?.target ?? prev.fat),
+            fiber: Math.round(summaryRes.fiber?.target ?? prev.fiber ?? 30),
+          }))
+        }
+        return { diaryRes, summaryRes }
+      } finally {
+        setDiaryLoading(false)
+      }
+    },
+    [isAuthenticated, selectedDiaryDate]
+  )
+
   const refreshFromApi = useCallback(async () => {
     if (!isAuthenticated) {
       setProfile(INITIAL_USER_PROFILE)
       setMeals(emptyMealMap())
+      setDiarySummary(null)
       setWeightHistory([])
       return
     }
 
     try {
-      const [foodsRes, diaryRes, weightRes] = await Promise.all([
+      const [foodsRes, diaryRes, summaryRes, weightRes] = await Promise.all([
         api.getFoods({ page: 1, page_size: 200 }),
-        api.getDiary(),
+        api.getDiary(selectedDiaryDate),
+        api.getDiarySummary(selectedDiaryDate),
         api.getWeightHistory(),
       ])
 
@@ -78,12 +135,19 @@ export function AppProvider({ children }) {
       }
 
       if (diaryRes?.entries) {
-        const grouped = emptyMealMap()
-        diaryRes.entries.forEach((entry) => {
-          const section = MEAL_SECTIONS.includes(entry.meal_type) ? entry.meal_type : 'Breakfast'
-          grouped[section].push(mapDiaryEntry(entry))
-        })
-        setMeals(grouped)
+        setMeals(groupDiaryEntries(diaryRes.entries))
+      }
+
+      if (summaryRes) {
+        setDiarySummary(summaryRes)
+        setTargets((prev) => ({
+          ...prev,
+          dailyCalories: summaryRes.daily_calorie_target,
+          protein: Math.round(summaryRes.protein?.target ?? prev.protein),
+          carbs: Math.round(summaryRes.carbohydrates?.target ?? prev.carbs),
+          fat: Math.round(summaryRes.fat?.target ?? prev.fat),
+          fiber: Math.round(summaryRes.fiber?.target ?? prev.fiber ?? 30),
+        }))
       }
 
       if (weightRes?.records) {
@@ -124,7 +188,7 @@ export function AppProvider({ children }) {
         email: user?.email || prev.email,
       }))
     }
-  }, [isAuthenticated, user?.email, user?.full_name])
+  }, [isAuthenticated, selectedDiaryDate, user?.email, user?.full_name])
 
   useEffect(() => {
     refreshFromApi()
@@ -135,6 +199,7 @@ export function AppProvider({ children }) {
     let protein = 0
     let carbs = 0
     let fat = 0
+    let fiber = 0
 
     Object.values(meals).forEach((items) => {
       items.forEach((item) => {
@@ -142,27 +207,35 @@ export function AppProvider({ children }) {
         protein += Number(item.protein) || 0
         carbs += Number(item.carbs) || 0
         fat += Number(item.fat) || 0
+        fiber += Number(item.fiber) || 0
       })
     })
 
     return {
       calories: Math.round(calories),
-      protein: Math.round(protein),
-      carbs: Math.round(carbs),
-      fat: Math.round(fat),
+      protein: Math.round(protein * 10) / 10,
+      carbs: Math.round(carbs * 10) / 10,
+      fat: Math.round(fat * 10) / 10,
+      fiber: Math.round(fiber * 10) / 10,
     }
   }, [meals])
 
   const addFoodToMeal = async (mealName, foodItem) => {
     const targetMeal = MEAL_SECTIONS.includes(mealName) ? mealName : 'Breakfast'
+    const qtyGrams = Number(foodItem.quantity_grams ?? foodItem.quantityGrams)
     const qtyMultiplier = Number(foodItem.quantityMultiplier) || 1
+    let entrySource = foodItem.source || 'manual_search'
 
     let foodId = foodItem.food_id
     if (!foodId) {
+      entrySource = foodItem.source || 'custom_food_entry'
+      const defaultGrams = qtyGrams > 0 ? qtyGrams : 100
       const createdFood = await api.createFood({
         food_name: foodItem.name,
         category: foodItem.category || 'Custom',
-        serving_size: foodItem.quantity || foodItem.serving || '1 serving',
+        serving_size: foodItem.quantity || foodItem.serving || `${defaultGrams} g`,
+        default_serving_size: defaultGrams,
+        default_serving_unit: `${defaultGrams} g`,
         calories: Number(foodItem.calories) || 0,
         protein: Number(foodItem.protein) || 0,
         carbohydrates: Number(foodItem.carbs) || 0,
@@ -173,48 +246,48 @@ export function AppProvider({ children }) {
       setFoodsCatalog((prev) => [...prev, createdFood])
     }
 
-    const savedEntry = await api.addDiaryEntry({
+    const payload = {
       food_id: foodId,
       meal_type: targetMeal,
-      quantity: qtyMultiplier,
-    })
+      source: entrySource,
+      consumed_at: foodItem.consumed_at || selectedDiaryDate,
+    }
+    if (qtyGrams > 0) {
+      payload.quantity_grams = qtyGrams
+    } else {
+      payload.quantity = qtyMultiplier
+    }
 
-    const mapped = mapDiaryEntry(savedEntry)
-    setMeals((prev) => ({
-      ...prev,
-      [targetMeal]: [...prev[targetMeal], mapped],
-    }))
-    return mapped
+    const savedEntry = await api.addDiaryEntry(payload)
+    await loadDiaryForDate(selectedDiaryDate)
+    return mapDiaryEntry(savedEntry)
   }
 
-  const updateFoodInMeal = async (mealName, foodId, updatedFields) => {
+  const updateFoodInMeal = async (mealName, entryId, updatedFields) => {
     const nextMeal = updatedFields.meal_type || mealName
-    const nextQty = Number(updatedFields.quantityValue ?? updatedFields.quantity) || 1
+    const payload = { meal_type: nextMeal }
 
-    const updated = await api.updateDiaryEntry(foodId, {
-      meal_type: nextMeal,
-      quantity: nextQty,
-    })
-    const mapped = mapDiaryEntry(updated)
-    setMeals((prev) => {
-      const withoutOld = {
-        ...prev,
-        [mealName]: prev[mealName].filter((item) => item.id !== foodId),
-      }
-      return {
-        ...withoutOld,
-        [nextMeal]: [...withoutOld[nextMeal], mapped],
-      }
-    })
-    return mapped
+    if (updatedFields.quantity_grams !== undefined && Number(updatedFields.quantity_grams) > 0) {
+      payload.quantity_grams = Number(updatedFields.quantity_grams)
+    } else if (updatedFields.quantityValue !== undefined || updatedFields.quantity !== undefined) {
+      payload.quantity = Number(updatedFields.quantityValue ?? updatedFields.quantity) || 1
+    }
+
+    const updated = await api.updateDiaryEntry(entryId, payload)
+    await loadDiaryForDate(selectedDiaryDate)
+    return mapDiaryEntry(updated)
   }
 
-  const removeFoodFromMeal = async (mealName, foodId) => {
-    await api.deleteDiaryEntry(foodId)
-    setMeals((prev) => ({
-      ...prev,
-      [mealName]: prev[mealName].filter((item) => item.id !== foodId),
-    }))
+  const removeFoodFromMeal = async (_mealName, entryId) => {
+    await api.deleteDiaryEntry(entryId)
+    await loadDiaryForDate(selectedDiaryDate)
+  }
+
+  const changeDiaryDate = async (nextDate) => {
+    const today = todayIsoDate()
+    const safeDate = nextDate > today ? today : nextDate
+    setSelectedDiaryDate(safeDate)
+    await loadDiaryForDate(safeDate)
   }
 
   const logWeight = async (weightValue) => {
@@ -245,6 +318,11 @@ export function AppProvider({ children }) {
     targets,
     setTargets,
     meals,
+    selectedDiaryDate,
+    changeDiaryDate,
+    diarySummary,
+    diaryLoading,
+    loadDiaryForDate,
     foodsCatalog,
     totals,
     addFoodToMeal,

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.config import APP_NAME, CORS_ORIGINS
 from app.database import check_db_connection
-from app.routes import auth, calorie, dashboard, diary, food, nutrition, profile, scanner, user, weight
+from app.routes import analytics, auth, calorie, dashboard, diary, food, nutrition, profile, scanner, user, weight
 from app.services.food_recognition_service import food_recognition_service
 
 
@@ -89,6 +89,7 @@ app.include_router(auth.router)
 app.include_router(user.router)
 app.include_router(profile.router)
 app.include_router(dashboard.router)
+app.include_router(analytics.router)
 app.include_router(food.router)
 app.include_router(diary.router)
 app.include_router(weight.router)

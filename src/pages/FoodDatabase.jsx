@@ -269,12 +269,14 @@ export default function FoodDatabase() {
         food_id: food.food_id,
         name: food.name,
         quantity: food.serving,
+        quantity_grams: food.default_serving_size || 100,
         quantityMultiplier: 1,
         calories: food.calories,
         protein: food.protein,
         carbs: food.carbs,
         fat: food.fat,
         fiber: food.fiber ?? 0,
+        source: 'manual_search',
       })
       toast.success(`Added ${food.name} to ${mealName}`)
     } catch (err) {
@@ -292,12 +294,14 @@ export default function FoodDatabase() {
         food_id: selectedFood.food_id,
         name: selectedFood.name,
         quantity: `${calculatedResult.quantity_grams} g`,
+        quantity_grams: calculatedResult.quantity_grams,
         quantityMultiplier: multiplier > 0 ? multiplier : 1,
         calories: calculatedResult.calories,
         protein: calculatedResult.protein,
         carbs: calculatedResult.carbohydrates,
         fat: calculatedResult.fat,
         fiber: calculatedResult.fiber,
+        source: 'manual_search',
       })
       toast.success(
         `Added ${selectedFood.name} (${calculatedResult.quantity_grams} g) to ${modalMeal}`
