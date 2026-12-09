@@ -1,10 +1,17 @@
-"""Calorie calculation preview API endpoint (Phase 2 sample response)."""
+"""Calorie calculation preview API endpoint (Phase 5 will implement the final engine)."""
 
 from fastapi import APIRouter, status
 from app.schemas.food_schema import CalorieCalculateRequest, CalorieCalculateResponse
-from app.services.store import CALORIE_SAMPLE_PRESETS
 
 router = APIRouter(prefix="/api/calorie", tags=["Calorie Calculator"])
+
+CALORIE_SAMPLE_PRESETS: dict[str, dict] = {
+    "Sedentary": {"bmr": 1740, "tdee": 2088, "maintenance": 2090, "deficit": 1590, "surplus": 2390},
+    "Lightly Active": {"bmr": 1740, "tdee": 2392, "maintenance": 2390, "deficit": 1890, "surplus": 2690},
+    "Moderately Active": {"bmr": 1740, "tdee": 2650, "maintenance": 2650, "deficit": 2150, "surplus": 2950},
+    "Very Active": {"bmr": 1740, "tdee": 3000, "maintenance": 3000, "deficit": 2500, "surplus": 3300},
+    "Extremely Active": {"bmr": 1740, "tdee": 3305, "maintenance": 3305, "deficit": 2805, "surplus": 3605},
+}
 
 
 @router.post(
@@ -12,7 +19,7 @@ router = APIRouter(prefix="/api/calorie", tags=["Calorie Calculator"])
     response_model=CalorieCalculateResponse,
     status_code=status.HTTP_200_OK,
     summary="Preview calorie calculation results",
-    description="Accepts user biometrics and goals, returning sample Phase 2 placeholder calculation results. Actual calculation engine will be implemented in Phase 5.",
+    description="Accepts user biometrics and goals, returning sample placeholder calculation results. Final calorie engine will be implemented in Phase 5.",
 )
 def calculate_calories(payload: CalorieCalculateRequest):
     preset = CALORIE_SAMPLE_PRESETS.get(
@@ -37,6 +44,5 @@ def calculate_calories(payload: CalorieCalculateRequest):
         activity_level=payload.activity_level,
         fitness_goal=payload.fitness_goal,
         is_sample=True,
-        note="Sample calculation results returned for Phase 2. Actual calculation engine will be implemented in Phase 5.",
+        note="Sample calculation results returned. Final calorie calculation engine will be implemented in Phase 5.",
     )
-

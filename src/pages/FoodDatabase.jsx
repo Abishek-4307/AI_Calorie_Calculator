@@ -12,9 +12,11 @@ const IMAGE_BY_ID = Object.fromEntries(SAMPLE_FOODS.map((f) => [f.id, f.image]))
 const IMAGE_BY_CATEGORY = Object.fromEntries(SAMPLE_FOODS.map((f) => [f.category, f.image]))
 
 function normalizeFood(item) {
+  const name = item.food_name || item.name
   return {
-    id: item.id,
-    name: item.name,
+    id: item.food_id ?? item.id,
+    food_id: item.food_id,
+    name,
     category: item.category,
     serving: item.serving_size || item.serving,
     calories: item.calories,
@@ -66,16 +68,23 @@ export default function FoodDatabase() {
     }
   }, [searchQuery, activeCategory])
 
-  const handleAddToDiary = (food, mealName) => {
-    addFoodToMeal(mealName, {
-      name: food.name,
-      quantity: food.serving,
-      calories: food.calories,
-      protein: food.protein,
-      carbs: food.carbs,
-      fat: food.fat,
-    })
-    toast.success(`Added ${food.name} to ${mealName}`)
+  const handleAddToDiary = async (food, mealName) => {
+    try {
+      await addFoodToMeal(mealName, {
+        food_id: food.food_id,
+        name: food.name,
+        quantity: food.serving,
+        quantityMultiplier: 1,
+        calories: food.calories,
+        protein: food.protein,
+        carbs: food.carbs,
+        fat: food.fat,
+        fiber: food.fiber ?? 0,
+      })
+      toast.success(`Added ${food.name} to ${mealName}`)
+    } catch (err) {
+      toast.error(err.message || 'Unable to add food to diary.')
+    }
   }
 
   return (

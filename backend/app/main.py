@@ -1,4 +1,4 @@
-"""FastAPI application entry point for the AI Calorie Tracker Backend (Phase 2)."""
+"""FastAPI application entry point for AI Calorie Tracker Backend (Phase 3 PostgreSQL)."""
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,7 +6,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.config import APP_NAME, CORS_ORIGINS
-from app.routes import calorie, dashboard, food, nutrition, profile, scanner, user
+from app.database import check_db_connection
+from app.routes import calorie, dashboard, diary, food, nutrition, profile, scanner, user, weight
 
 
 class RootResponse(BaseModel):
@@ -16,15 +17,16 @@ class RootResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     backend: str
+    database: str
 
 
 app = FastAPI(
     title=APP_NAME,
     description=(
-        "Phase 2 REST API for NutriPulse — AI-Powered Calorie Deficit, "
-        "Maintenance, and Nutrition Tracker. Uses temporary in-memory storage."
+        "Phase 3 REST API for NutriPulse — AI-Powered Calorie Deficit, "
+        "Maintenance, and Nutrition Tracker with PostgreSQL & SQLAlchemy ORM."
     ),
-    version="0.2.0",
+    version="0.3.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -61,18 +63,24 @@ def read_root():
     "/api/health",
     response_model=HealthResponse,
     tags=["Health"],
-    summary="Health check endpoint",
-    description="Returns service health status for monitoring and frontend connectivity checks.",
+    summary="Health & database check endpoint",
+    description="Returns service health status and verifies PostgreSQL database connectivity.",
 )
 def health_check():
-    return HealthResponse(status="healthy", backend="FastAPI")
+    db_ok, _ = check_db_connection()
+    return HealthResponse(
+        status="healthy" if db_ok else "degraded",
+        backend="FastAPI",
+        database="connected" if db_ok else "disconnected",
+    )
 
 
 app.include_router(user.router)
 app.include_router(profile.router)
 app.include_router(dashboard.router)
 app.include_router(food.router)
+app.include_router(diary.router)
+app.include_router(weight.router)
 app.include_router(nutrition.router)
 app.include_router(calorie.router)
 app.include_router(scanner.router)
-

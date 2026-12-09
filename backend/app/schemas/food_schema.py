@@ -1,11 +1,17 @@
 """Pydantic schemas for food database, dashboard, nutrition, calorie, and scanner endpoints."""
 
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
 class FoodCreateRequest(BaseModel):
-    name: str = Field(..., min_length=2, max_length=120, description="Food item name")
+    food_name: str = Field(
+        ...,
+        min_length=2,
+        max_length=120,
+        validation_alias=AliasChoices("food_name", "name"),
+        description="Food item name",
+    )
     category: str = Field(..., min_length=2, max_length=60, description="Food category")
     serving_size: str = Field(..., min_length=1, max_length=60, description="Serving description")
     calories: float = Field(..., ge=0, le=5000, description="Calories per serving (kcal)")
@@ -14,7 +20,7 @@ class FoodCreateRequest(BaseModel):
     fat: float = Field(..., ge=0, le=500, description="Fat grams per serving")
     fiber: float = Field(0, ge=0, le=200, description="Fiber grams per serving")
 
-    @field_validator("name", "category", "serving_size")
+    @field_validator("food_name", "category", "serving_size")
     @classmethod
     def non_empty_text(cls, value: str) -> str:
         cleaned = value.strip()
@@ -23,8 +29,34 @@ class FoodCreateRequest(BaseModel):
         return cleaned
 
 
-class FoodItemResponse(FoodCreateRequest):
-    id: str = Field(..., description="Unique food identifier")
+class FoodUpdateRequest(BaseModel):
+    food_name: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=120,
+        validation_alias=AliasChoices("food_name", "name"),
+    )
+    category: str | None = Field(default=None, min_length=2, max_length=60)
+    serving_size: str | None = Field(default=None, min_length=1, max_length=60)
+    calories: float | None = Field(default=None, ge=0, le=5000)
+    protein: float | None = Field(default=None, ge=0, le=500)
+    carbohydrates: float | None = Field(default=None, ge=0, le=500)
+    fat: float | None = Field(default=None, ge=0, le=500)
+    fiber: float | None = Field(default=None, ge=0, le=200)
+
+
+class FoodItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    food_id: int = Field(..., description="Unique food ID")
+    food_name: str = Field(..., description="Food item name")
+    category: str = Field(..., description="Food category")
+    serving_size: str = Field(..., description="Defined serving size")
+    calories: float
+    protein: float
+    carbohydrates: float
+    fat: float
+    fiber: float
 
 
 class FoodListResponse(BaseModel):
@@ -106,4 +138,3 @@ class ScannerAnalyzeResponse(BaseModel):
     filename: str | None = None
     ai_implemented: bool = False
     message: str
-

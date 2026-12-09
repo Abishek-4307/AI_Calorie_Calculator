@@ -1,7 +1,7 @@
-"""Pydantic schemas for user profile management."""
+"""Pydantic schemas for user profile creation, retrieval, and updates."""
 
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ActivityLevel = Literal[
     "Sedentary",
@@ -18,8 +18,8 @@ FitnessGoal = Literal[
 ]
 
 
-class ProfileSchema(BaseModel):
-    name: str = Field(..., min_length=2, max_length=100, description="User display name")
+class ProfileInputSchema(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=100, description="Optional user display name")
     age: int = Field(..., ge=12, le=100, description="User age in years")
     gender: Literal["Male", "Female", "Other"] = Field(..., description="Gender selection")
     height: float = Field(..., ge=100, le=250, description="Height in centimeters")
@@ -30,14 +30,30 @@ class ProfileSchema(BaseModel):
 
     @field_validator("name")
     @classmethod
-    def strip_name(cls, value: str) -> str:
+    def strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         cleaned = value.strip()
         if len(cleaned) < 2:
             raise ValueError("Name must contain at least 2 characters.")
         return cleaned
 
 
+class ProfileReadSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    profile_id: int
+    user_id: int
+    name: str
+    age: int
+    gender: str
+    height: float
+    current_weight: float
+    target_weight: float
+    activity_level: str
+    fitness_goal: str
+
+
 class ProfileResponse(BaseModel):
     message: str
-    profile: ProfileSchema
-
+    profile: ProfileReadSchema

@@ -12,15 +12,16 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
 import { MEAL_SECTIONS, useApp } from '@/context/AppContext'
-import { SAMPLE_FOODS } from '@/data/sampleFoods'
 import { toast } from 'sonner'
 
 export function AddFoodModal({ open, onOpenChange, defaultMeal = 'Breakfast' }) {
-  const { addFoodToMeal } = useApp()
+  const { addFoodToMeal, foodsCatalog } = useApp()
   const [mealOverride, setMealOverride] = useState(null)
   const meal = mealOverride ?? defaultMeal
   const [mode, setMode] = useState('preset')
-  const [selectedFoodId, setSelectedFoodId] = useState(SAMPLE_FOODS[0].id)
+  const [selectedFoodKey, setSelectedFoodKey] = useState('')
+  const [quantityMultiplier, setQuantityMultiplier] = useState('1')
+  const [isSaving, setIsSaving] = useState(false)
   const [customFood, setCustomFood] = useState({
     name: '',
     quantity: '1 serving',
@@ -30,29 +31,51 @@ export function AddFoodModal({ open, onOpenChange, defaultMeal = 'Breakfast' }) 
     fat: '',
   })
 
+  const firstFood = foodsCatalog[0]
+  const activeKey = selectedFoodKey || String(firstFood?.food_id ?? firstFood?.id ?? '')
+
   const handleClose = (nextOpen) => {
     if (!nextOpen) {
       setMealOverride(null)
+      setQuantityMultiplier('1')
     }
     onOpenChange(nextOpen)
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
 
     if (mode === 'preset') {
-      const food = SAMPLE_FOODS.find((item) => item.id === selectedFoodId)
+      const food = foodsCatalog.find(
+        (item) => String(item.food_id ?? item.id) === String(activeKey)
+      )
       if (!food) return
-      addFoodToMeal(meal, {
-        name: food.name,
-        quantity: food.serving,
-        calories: food.calories,
-        protein: food.protein,
-        carbs: food.carbs,
-        fat: food.fat,
-      })
-      toast.success(`Added ${food.name} to ${meal}`)
-      handleClose(false)
+      const qty = Number(quantityMultiplier)
+      if (!qty || qty <= 0) {
+        toast.error('Quantity multiplier must be greater than 0.')
+        return
+      }
+
+      setIsSaving(true)
+      try {
+        await addFoodToMeal(meal, {
+          food_id: food.food_id,
+          name: food.food_name || food.name,
+          quantity: food.serving_size || food.serving,
+          quantityMultiplier: qty,
+          calories: food.calories,
+          protein: food.protein,
+          carbs: food.carbohydrates ?? food.carbs,
+          fat: food.fat,
+          fiber: food.fiber ?? 0,
+        })
+        toast.success(`Added ${food.food_name || food.name} to ${meal}`)
+        handleClose(false)
+      } catch (err) {
+        toast.error(err.message || 'Could not add food entry.')
+      } finally {
+        setIsSaving(false)
+      }
       return
     }
 
@@ -61,17 +84,27 @@ export function AddFoodModal({ open, onOpenChange, defaultMeal = 'Breakfast' }) 
       return
     }
 
-    addFoodToMeal(meal, customFood)
-    toast.success(`Added ${customFood.name} to ${meal}`)
-    setCustomFood({
-      name: '',
-      quantity: '1 serving',
-      calories: '',
-      protein: '',
-      carbs: '',
-      fat: '',
-    })
-    handleClose(false)
+    setIsSaving(true)
+    try {
+      await addFoodToMeal(meal, {
+        ...customFood,
+        quantityMultiplier: 1,
+      })
+      toast.success(`Added ${customFood.name} to ${meal}`)
+      setCustomFood({
+        name: '',
+        quantity: '1 serving',
+        calories: '',
+        protein: '',
+        carbs: '',
+        fat: '',
+      })
+      handleClose(false)
+    } catch (err) {
+      toast.error(err.message || 'Could not save custom food entry.')
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -80,7 +113,7 @@ export function AddFoodModal({ open, onOpenChange, defaultMeal = 'Breakfast' }) 
         <DialogHeader>
           <DialogTitle>Add Food to Diary</DialogTitle>
           <DialogDescription>
-            Quickly log a sample food item or enter custom nutrition values.
+            Log a food from the PostgreSQL food database or add a custom food item.
           </DialogDescription>
         </DialogHeader>
 
@@ -93,7 +126,7 @@ export function AddFoodModal({ open, onOpenChange, defaultMeal = 'Breakfast' }) 
                 mode === 'preset' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
             >
-              From Food List
+              From Food Database
             </button>
             <button
               type="button"
@@ -118,19 +151,37 @@ export function AddFoodModal({ open, onOpenChange, defaultMeal = 'Breakfast' }) 
           </div>
 
           {mode === 'preset' ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="modal-food">Choose Food</Label>
-              <Select
-                id="modal-food"
-                value={selectedFoodId}
-                onChange={(e) => setSelectedFoodId(e.target.value)}
-              >
-                {SAMPLE_FOODS.map((food) => (
-                  <option key={food.id} value={food.id}>
-                    {food.name} ({food.calories} kcal • {food.serving})
-                  </option>
-                ))}
-              </Select>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="modal-food">Choose Food</Label>
+                <Select
+                  id="modal-food"
+                  value={activeKey}
+                  onChange={(e) => setSelectedFoodKey(e.target.value)}
+                >
+                  {foodsCatalog.map((food) => {
+                    const key = String(food.food_id ?? food.id)
+                    const label = food.food_name || food.name
+                    const serving = food.serving_size || food.serving
+                    return (
+                      <option key={key} value={key}>
+                        {label} ({food.calories} kcal • {serving})
+                      </option>
+                    )
+                  })}
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="modal-qty">Servings</Label>
+                <Input
+                  id="modal-qty"
+                  type="number"
+                  step="0.25"
+                  min="0.25"
+                  value={quantityMultiplier}
+                  onChange={(e) => setQuantityMultiplier(e.target.value)}
+                />
+              </div>
             </div>
           ) : (
             <div className="space-y-3">
@@ -145,7 +196,7 @@ export function AddFoodModal({ open, onOpenChange, defaultMeal = 'Breakfast' }) 
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="custom-qty">Quantity</Label>
+                  <Label htmlFor="custom-qty">Serving Size</Label>
                   <Input
                     id="custom-qty"
                     placeholder="e.g., 150g"
@@ -207,7 +258,9 @@ export function AddFoodModal({ open, onOpenChange, defaultMeal = 'Breakfast' }) 
             <Button type="button" variant="outline" onClick={() => handleClose(false)}>
               Cancel
             </Button>
-            <Button type="submit">Add to Diary</Button>
+            <Button type="submit" disabled={isSaving}>
+              {isSaving ? 'Saving...' : 'Add to Diary'}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

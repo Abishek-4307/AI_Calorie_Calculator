@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 
 export default function RegisterPage() {
   const navigate = useNavigate()
-  const { setProfile } = useApp()
+  const { setProfile, refreshFromApi } = useApp()
 
   const [form, setForm] = useState({
     fullName: '',
@@ -49,11 +49,13 @@ export default function RegisterPage() {
         email: form.email.trim(),
         password: form.password,
       })
+      api.setActiveUserId(response.user.user_id)
       setProfile((prev) => ({
         ...prev,
         fullName: response.user.full_name,
         email: response.user.email,
       }))
+      await refreshFromApi()
       toast.success(response.message || 'Account created! Welcome to NutriPulse.')
       navigate('/dashboard')
     } catch (err) {

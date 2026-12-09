@@ -1,4 +1,25 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+const USER_ID_STORAGE_KEY = 'nutripulse_user_id'
+
+export function getActiveUserId() {
+  try {
+    return localStorage.getItem(USER_ID_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setActiveUserId(userId) {
+  try {
+    if (userId) {
+      localStorage.setItem(USER_ID_STORAGE_KEY, String(userId))
+    } else {
+      localStorage.removeItem(USER_ID_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+}
 
 async function parseErrorMessage(response) {
   try {
@@ -20,8 +41,10 @@ async function parseErrorMessage(response) {
 
 async function request(path, options = {}) {
   const isFormData = options.body instanceof FormData
+  const userId = getActiveUserId()
   const headers = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(userId ? { 'X-User-Id': userId } : {}),
     ...(options.headers || {}),
   }
 
@@ -47,6 +70,8 @@ async function request(path, options = {}) {
 
 export const api = {
   baseUrl: API_BASE_URL,
+  getActiveUserId,
+  setActiveUserId,
 
   checkHealth: () => request('/api/health'),
 
@@ -88,6 +113,47 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  updateFood: (foodId, payload) =>
+    request(`/api/foods/${encodeURIComponent(foodId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteFood: (foodId) =>
+    request(`/api/foods/${encodeURIComponent(foodId)}`, {
+      method: 'DELETE',
+    }),
+
+  getDiary: (entryDate = '') => {
+    const query = entryDate ? `?entry_date=${encodeURIComponent(entryDate)}` : ''
+    return request(`/api/diary${query}`)
+  },
+
+  addDiaryEntry: (payload) =>
+    request('/api/diary', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateDiaryEntry: (entryId, payload) =>
+    request(`/api/diary/${encodeURIComponent(entryId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDiaryEntry: (entryId) =>
+    request(`/api/diary/${encodeURIComponent(entryId)}`, {
+      method: 'DELETE',
+    }),
+
+  getWeightHistory: () => request('/api/weight'),
+
+  addWeightRecord: (weight) =>
+    request('/api/weight', {
+      method: 'POST',
+      body: JSON.stringify({ weight }),
+    }),
+
   getDailyNutrition: () => request('/api/nutrition/daily'),
 
   calculateCalories: (payload) =>
@@ -111,4 +177,3 @@ export const api = {
       body: JSON.stringify({ filename }),
     }),
 }
-

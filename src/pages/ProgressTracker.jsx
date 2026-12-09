@@ -30,15 +30,19 @@ export default function ProgressTracker() {
   const startingWeight = weightHistory[0]?.weight ?? profile.currentWeight
   const weightDelta = Number((profile.currentWeight - startingWeight).toFixed(1))
 
-  const handleLogWeight = (e) => {
+  const handleLogWeight = async (e) => {
     e.preventDefault()
     const num = Number(newWeight)
     if (!num || num < 25 || num > 350) {
       toast.error('Please enter a valid weight between 25 and 350 kg.')
       return
     }
-    logWeight(num)
-    toast.success(`Weight logged: ${num} kg`)
+    try {
+      await logWeight(num)
+      toast.success(`Weight logged: ${num} kg`)
+    } catch (err) {
+      toast.error(err.message || 'Unable to log weight.')
+    }
   }
 
   return (

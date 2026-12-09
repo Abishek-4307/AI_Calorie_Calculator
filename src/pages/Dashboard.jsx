@@ -100,16 +100,20 @@ export default function Dashboard() {
     setAddModalOpen(true)
   }
 
-  const handleSaveWeight = (e) => {
+  const handleSaveWeight = async (e) => {
     e.preventDefault()
     const num = Number(weightInput)
     if (!num || num < 25 || num > 350) {
       toast.error('Please enter a valid weight between 25 and 350 kg.')
       return
     }
-    logWeight(num)
-    toast.success(`Logged current weight: ${num} kg`)
-    setWeightModalOpen(false)
+    try {
+      await logWeight(num)
+      toast.success(`Logged current weight: ${num} kg`)
+      setWeightModalOpen(false)
+    } catch (err) {
+      toast.error(err.message || 'Unable to log weight.')
+    }
   }
 
   return (

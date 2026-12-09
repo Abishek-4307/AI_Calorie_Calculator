@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 
 export default function LoginPage() {
   const navigate = useNavigate()
-  const { setProfile } = useApp()
+  const { setProfile, refreshFromApi } = useApp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(true)
@@ -38,11 +38,13 @@ export default function LoginPage() {
         email: email.trim(),
         password,
       })
+      api.setActiveUserId(response.user.user_id)
       setProfile((prev) => ({
         ...prev,
         fullName: response.user.full_name,
         email: response.user.email,
       }))
+      await refreshFromApi()
       toast.success(response.message || 'Welcome back!')
       navigate('/dashboard')
     } catch (err) {

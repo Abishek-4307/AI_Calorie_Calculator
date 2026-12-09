@@ -2,10 +2,33 @@
 
 import os
 from pathlib import Path
+from urllib.parse import quote
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+
+def _normalize_database_url(raw_url: str) -> str:
+    """Safely percent-encode unencoded special characters (e.g. '@') in DB password."""
+    if "://" not in raw_url or "@" not in raw_url:
+        return raw_url
+    scheme, rest = raw_url.split("://", 1)
+    if "/" in rest:
+        authority, db_path = rest.split("/", 1)
+        path_part = f"/{db_path}"
+    else:
+        authority, path_part = rest, ""
+
+    if "@" not in authority:
+        return raw_url
+    userinfo, hostport = authority.rsplit("@", 1)
+    if ":" not in userinfo:
+        return raw_url
+    username, password = userinfo.split(":", 1)
+    if any(ch in password for ch in "@:/?#[]!$&'()*+,;="):
+        password = quote(password, safe="")
+    return f"{scheme}://{username}:{password}@{hostport}{path_part}"
 
 
 def get_cors_origins() -> list[str]:
@@ -20,6 +43,13 @@ APP_NAME = os.getenv("APP_NAME", "AI Calorie Tracker Backend")
 APP_ENV = os.getenv("APP_ENV", "development")
 CORS_ORIGINS = get_cors_origins()
 
+_raw_database_url = os.getenv("DATABASE_URL")
+if not _raw_database_url:
+    raise RuntimeError(
+        "DATABASE_URL is not configured. Set it in backend/.env before starting the server."
+    )
+DATABASE_URL = _normalize_database_url(_raw_database_url)
+
 _upload_dir_raw = os.getenv("UPLOAD_DIR", "uploads")
 UPLOAD_DIR = (
     Path(_upload_dir_raw)
@@ -32,4 +62,3 @@ MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "5"))
 MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 ALLOWED_IMAGE_MIME_TYPES = {"image/jpeg", "image/jpg", "image/png"}
-

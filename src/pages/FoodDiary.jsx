@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Select } from '@/components/ui/select'
 import {
   Dialog,
   DialogContent,
@@ -22,36 +23,45 @@ export default function FoodDiary() {
 
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [addMealTarget, setAddMealTarget] = useState('Breakfast')
-
   const [editingEntry, setEditingEntry] = useState(null)
+  const [isUpdating, setIsUpdating] = useState(false)
 
   const handleOpenAdd = (mealName) => {
     setAddMealTarget(mealName)
     setAddModalOpen(true)
   }
 
-  const handleSaveEdit = (e) => {
+  const handleSaveEdit = async (e) => {
     e.preventDefault()
     if (!editingEntry) return
-    if (!editingEntry.name.trim() || !editingEntry.quantity.trim()) {
-      toast.error('Food name and quantity are required.')
+    const qty = Number(editingEntry.quantityValue)
+    if (!qty || qty <= 0) {
+      toast.error('Quantity multiplier must be greater than 0.')
       return
     }
-    updateFoodInMeal(editingEntry.mealName, editingEntry.id, {
-      name: editingEntry.name.trim(),
-      quantity: editingEntry.quantity.trim(),
-      calories: editingEntry.calories,
-      protein: editingEntry.protein,
-      carbs: editingEntry.carbs,
-      fat: editingEntry.fat,
-    })
-    toast.success(`Updated "${editingEntry.name}"`)
-    setEditingEntry(null)
+
+    setIsUpdating(true)
+    try {
+      await updateFoodInMeal(editingEntry.mealName, editingEntry.id, {
+        meal_type: editingEntry.nextMeal,
+        quantityValue: qty,
+      })
+      toast.success(`Updated "${editingEntry.name}"`)
+      setEditingEntry(null)
+    } catch (err) {
+      toast.error(err.message || 'Unable to update diary entry.')
+    } finally {
+      setIsUpdating(false)
+    }
   }
 
-  const handleDelete = (mealName, item) => {
-    removeFoodFromMeal(mealName, item.id)
-    toast.success(`Removed "${item.name}" from ${mealName}`)
+  const handleDelete = async (mealName, item) => {
+    try {
+      await removeFoodFromMeal(mealName, item.id)
+      toast.success(`Removed "${item.name}" from ${mealName}`)
+    } catch (err) {
+      toast.error(err.message || 'Unable to delete diary entry.')
+    }
   }
 
   return (
@@ -163,7 +173,14 @@ export default function FoodDiary() {
                                   size="icon"
                                   variant="ghost"
                                   aria-label={`Edit ${item.name}`}
-                                  onClick={() => setEditingEntry({ ...item, mealName })}
+                                  onClick={() =>
+                                    setEditingEntry({
+                                      ...item,
+                                      mealName,
+                                      nextMeal: mealName,
+                                      quantityValue: String(item.quantityValue || 1),
+                                    })
+                                  }
                                 >
                                   <Pencil className="h-4 w-4 text-slate-500" />
                                 </Button>
@@ -201,80 +218,52 @@ export default function FoodDiary() {
         <DialogContent onClose={() => setEditingEntry(null)}>
           <DialogHeader>
             <DialogTitle>Edit Diary Entry</DialogTitle>
-            <DialogDescription>Update serving details or nutritional values.</DialogDescription>
+            <DialogDescription>
+              Update serving quantity or meal section for {editingEntry?.name}. Nutritional totals
+              recalculate automatically.
+            </DialogDescription>
           </DialogHeader>
 
           {editingEntry && (
             <form onSubmit={handleSaveEdit} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="edit-food-name">Food Name</Label>
-                <Input
-                  id="edit-food-name"
-                  value={editingEntry.name}
-                  onChange={(e) => setEditingEntry({ ...editingEntry, name: e.target.value })}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="edit-food-qty">Serving Quantity</Label>
-                <Input
-                  id="edit-food-qty"
-                  value={editingEntry.quantity}
-                  onChange={(e) => setEditingEntry({ ...editingEntry, quantity: e.target.value })}
-                />
+                <Label htmlFor="edit-food-meal">Meal Section</Label>
+                <Select
+                  id="edit-food-meal"
+                  value={editingEntry.nextMeal}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, nextMeal: e.target.value })}
+                >
+                  {MEAL_SECTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </Select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-food-cal">Calories</Label>
-                  <Input
-                    id="edit-food-cal"
-                    type="number"
-                    min="0"
-                    value={editingEntry.calories}
-                    onChange={(e) =>
-                      setEditingEntry({ ...editingEntry, calories: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-food-pro">Protein (g)</Label>
-                  <Input
-                    id="edit-food-pro"
-                    type="number"
-                    min="0"
-                    value={editingEntry.protein}
-                    onChange={(e) =>
-                      setEditingEntry({ ...editingEntry, protein: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-food-carb">Carbs (g)</Label>
-                  <Input
-                    id="edit-food-carb"
-                    type="number"
-                    min="0"
-                    value={editingEntry.carbs}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, carbs: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-food-fat">Fat (g)</Label>
-                  <Input
-                    id="edit-food-fat"
-                    type="number"
-                    min="0"
-                    value={editingEntry.fat}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, fat: e.target.value })}
-                  />
-                </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-food-qty">
+                  Servings ({editingEntry.servingSize || '1 serving'} each)
+                </Label>
+                <Input
+                  id="edit-food-qty"
+                  type="number"
+                  step="0.25"
+                  min="0.25"
+                  value={editingEntry.quantityValue}
+                  onChange={(e) =>
+                    setEditingEntry({ ...editingEntry, quantityValue: e.target.value })
+                  }
+                />
               </div>
 
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setEditingEntry(null)}>
                   Cancel
                 </Button>
-                <Button type="submit">Save Changes</Button>
+                <Button type="submit" disabled={isUpdating}>
+                  {isUpdating ? 'Saving...' : 'Save Changes'}
+                </Button>
               </DialogFooter>
             </form>
           )}
@@ -283,4 +272,3 @@ export default function FoodDiary() {
     </div>
   )
 }
-

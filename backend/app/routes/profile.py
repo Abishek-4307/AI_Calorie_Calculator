@@ -1,36 +1,97 @@
-"""Profile API endpoints for reading, creating, and updating user biometrics."""
+"""Profile API endpoints backed by PostgreSQL user_profiles table."""
 
-from fastapi import APIRouter, status
-from app.schemas.profile_schema import ProfileResponse, ProfileSchema
-from app.services.store import PROFILE_DB
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.profile import UserProfile
+from app.models.user import User
+from app.schemas.profile_schema import ProfileInputSchema, ProfileReadSchema, ProfileResponse
+from app.services.auth_context import get_current_user
 
 router = APIRouter(prefix="/api/profile", tags=["Profile"])
 
 
+def _to_read_schema(profile: UserProfile, user: User) -> ProfileReadSchema:
+    return ProfileReadSchema(
+        profile_id=profile.profile_id,
+        user_id=profile.user_id,
+        name=user.full_name,
+        age=profile.age,
+        gender=profile.gender,
+        height=profile.height,
+        current_weight=profile.current_weight,
+        target_weight=profile.target_weight,
+        activity_level=profile.activity_level,
+        fitness_goal=profile.fitness_goal,
+    )
+
+
 @router.get(
     "",
-    response_model=ProfileSchema,
+    response_model=ProfileReadSchema,
     status_code=status.HTTP_200_OK,
     summary="Get user profile",
-    description="Retrieve the user's current profile metrics, activity level, and fitness goal.",
+    description="Retrieve the authenticated user's profile from PostgreSQL.",
 )
-def get_profile():
-    return ProfileSchema(**PROFILE_DB)
+def get_profile(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = db.scalar(
+        select(UserProfile).where(UserProfile.user_id == current_user.user_id)
+    )
+    if not profile:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profile has not been created yet for this user.",
+        )
+    return _to_read_schema(profile, current_user)
 
 
 @router.post(
     "",
     response_model=ProfileResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Create or overwrite user profile",
-    description="Create or replace the user's temporary profile record with Pydantic validation.",
+    summary="Create user profile",
+    description="Create a profile in PostgreSQL linked to the authenticated user.",
 )
-def create_profile(payload: ProfileSchema):
-    PROFILE_DB.clear()
-    PROFILE_DB.update(payload.model_dump())
+def create_profile(
+    payload: ProfileInputSchema,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    existing = db.scalar(
+        select(UserProfile).where(UserProfile.user_id == current_user.user_id)
+    )
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Profile already exists for this user. Use PUT /api/profile to update.",
+        )
+
+    if payload.name:
+        current_user.full_name = payload.name
+
+    profile = UserProfile(
+        user_id=current_user.user_id,
+        age=payload.age,
+        gender=payload.gender,
+        height=payload.height,
+        current_weight=payload.current_weight,
+        target_weight=payload.target_weight,
+        activity_level=payload.activity_level,
+        fitness_goal=payload.fitness_goal,
+    )
+    db.add(profile)
+    db.commit()
+    db.refresh(profile)
+    db.refresh(current_user)
+
     return ProfileResponse(
-        message="Profile saved successfully.",
-        profile=ProfileSchema(**PROFILE_DB),
+        message="Profile created successfully.",
+        profile=_to_read_schema(profile, current_user),
     )
 
 
@@ -38,13 +99,46 @@ def create_profile(payload: ProfileSchema):
     "",
     response_model=ProfileResponse,
     status_code=status.HTTP_200_OK,
-    summary="Update user profile",
-    description="Update the user's temporary profile record.",
+    summary="Create or update user profile",
+    description="Upserts the authenticated user's profile record in PostgreSQL.",
 )
-def update_profile(payload: ProfileSchema):
-    PROFILE_DB.update(payload.model_dump())
-    return ProfileResponse(
-        message="Profile updated successfully.",
-        profile=ProfileSchema(**PROFILE_DB),
-    )
+def update_profile(
+    payload: ProfileInputSchema,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if payload.name:
+        current_user.full_name = payload.name
 
+    profile = db.scalar(
+        select(UserProfile).where(UserProfile.user_id == current_user.user_id)
+    )
+    if not profile:
+        profile = UserProfile(
+            user_id=current_user.user_id,
+            age=payload.age,
+            gender=payload.gender,
+            height=payload.height,
+            current_weight=payload.current_weight,
+            target_weight=payload.target_weight,
+            activity_level=payload.activity_level,
+            fitness_goal=payload.fitness_goal,
+        )
+        db.add(profile)
+    else:
+        profile.age = payload.age
+        profile.gender = payload.gender
+        profile.height = payload.height
+        profile.current_weight = payload.current_weight
+        profile.target_weight = payload.target_weight
+        profile.activity_level = payload.activity_level
+        profile.fitness_goal = payload.fitness_goal
+
+    db.commit()
+    db.refresh(profile)
+    db.refresh(current_user)
+
+    return ProfileResponse(
+        message="Profile saved successfully.",
+        profile=_to_read_schema(profile, current_user),
+    )
