@@ -1,7 +1,5 @@
 """
-Idempotent database seeding helpers for sample foods (and demo user for Phase 3 testing).
-Approximate nutritional values are sourced from standard USDA / IFCT (Indian Food Composition Tables)
-references per stated serving size.
+Idempotent database seeding helpers for 120+ Indian & global foods and demo user.
 """
 
 from sqlalchemy import select
@@ -11,198 +9,55 @@ from app.models.food import Food
 from app.models.profile import UserProfile
 from app.models.user import User
 from app.models.weight_history import WeightHistory
+from app.services.food_dataset import FOOD_DATASET_100_PLUS
 from app.services.security import hash_password
-
-SAMPLE_FOOD_SEED = [
-    {
-        "food_name": "Idli",
-        "category": "Indian Food",
-        "serving_size": "2 pieces (120g)",
-        "calories": 156.0,
-        "protein": 4.8,
-        "carbohydrates": 30.0,
-        "fat": 1.2,
-        "fiber": 2.0,
-    },
-    {
-        "food_name": "Dosa",
-        "category": "Indian Food",
-        "serving_size": "1 plain dosa (100g)",
-        "calories": 168.0,
-        "protein": 4.2,
-        "carbohydrates": 29.0,
-        "fat": 3.8,
-        "fiber": 1.8,
-    },
-    {
-        "food_name": "Rice",
-        "category": "Rice and Cereals",
-        "serving_size": "1 cup cooked (158g)",
-        "calories": 205.0,
-        "protein": 4.3,
-        "carbohydrates": 44.5,
-        "fat": 0.4,
-        "fiber": 0.6,
-    },
-    {
-        "food_name": "Chapati",
-        "category": "Indian Food",
-        "serving_size": "1 medium roti (40g)",
-        "calories": 120.0,
-        "protein": 3.5,
-        "carbohydrates": 22.0,
-        "fat": 1.8,
-        "fiber": 3.2,
-    },
-    {
-        "food_name": "Boiled Egg",
-        "category": "Eggs",
-        "serving_size": "1 large egg (50g)",
-        "calories": 78.0,
-        "protein": 6.3,
-        "carbohydrates": 0.6,
-        "fat": 5.3,
-        "fiber": 0.0,
-    },
-    {
-        "food_name": "Banana",
-        "category": "Fruits",
-        "serving_size": "1 medium (118g)",
-        "calories": 105.0,
-        "protein": 1.3,
-        "carbohydrates": 27.0,
-        "fat": 0.4,
-        "fiber": 3.1,
-    },
-    {
-        "food_name": "Apple",
-        "category": "Fruits",
-        "serving_size": "1 medium (182g)",
-        "calories": 95.0,
-        "protein": 0.5,
-        "carbohydrates": 25.0,
-        "fat": 0.3,
-        "fiber": 4.4,
-    },
-    {
-        "food_name": "Milk",
-        "category": "Dairy",
-        "serving_size": "1 cup toned (250ml)",
-        "calories": 150.0,
-        "protein": 8.0,
-        "carbohydrates": 12.0,
-        "fat": 7.5,
-        "fiber": 0.0,
-    },
-    {
-        "food_name": "Curd",
-        "category": "Dairy",
-        "serving_size": "1 bowl (150g)",
-        "calories": 98.0,
-        "protein": 5.5,
-        "carbohydrates": 7.0,
-        "fat": 5.0,
-        "fiber": 0.0,
-    },
-    {
-        "food_name": "Sambar",
-        "category": "Indian Food",
-        "serving_size": "1 bowl (200ml)",
-        "calories": 130.0,
-        "protein": 5.8,
-        "carbohydrates": 19.0,
-        "fat": 3.2,
-        "fiber": 4.5,
-    },
-    {
-        "food_name": "Channa",
-        "category": "Indian Food",
-        "serving_size": "1 cup cooked masala (160g)",
-        "calories": 240.0,
-        "protein": 11.5,
-        "carbohydrates": 36.0,
-        "fat": 5.5,
-        "fiber": 9.0,
-    },
-    {
-        "food_name": "Chicken Breast",
-        "category": "Meat and Fish",
-        "serving_size": "150g grilled",
-        "calories": 248.0,
-        "protein": 46.0,
-        "carbohydrates": 0.0,
-        "fat": 5.4,
-        "fiber": 0.0,
-    },
-    {
-        "food_name": "Paneer",
-        "category": "Dairy",
-        "serving_size": "100g",
-        "calories": 265.0,
-        "protein": 18.3,
-        "carbohydrates": 3.6,
-        "fat": 20.8,
-        "fiber": 0.0,
-    },
-    {
-        "food_name": "Biryani",
-        "category": "Indian Food",
-        "serving_size": "1 plate (280g)",
-        "calories": 420.0,
-        "protein": 22.0,
-        "carbohydrates": 48.0,
-        "fat": 15.0,
-        "fiber": 2.8,
-    },
-    {
-        "food_name": "Rolled Oats",
-        "category": "Rice and Cereals",
-        "serving_size": "60g dry",
-        "calories": 230.0,
-        "protein": 8.0,
-        "carbohydrates": 40.0,
-        "fat": 4.2,
-        "fiber": 6.0,
-    },
-    {
-        "food_name": "Steamed Broccoli",
-        "category": "Vegetables",
-        "serving_size": "150g",
-        "calories": 52.0,
-        "protein": 3.6,
-        "carbohydrates": 10.8,
-        "fat": 0.6,
-        "fiber": 4.9,
-    },
-    {
-        "food_name": "Roasted Almonds",
-        "category": "Snacks",
-        "serving_size": "28g (23 almonds)",
-        "calories": 164.0,
-        "protein": 6.0,
-        "carbohydrates": 6.0,
-        "fat": 14.2,
-        "fiber": 3.5,
-    },
-]
 
 
 def seed_foods(db: Session) -> int:
-    """Insert sample food records if they do not already exist (idempotent)."""
-    existing_names = set(db.scalars(select(Food.food_name)).all())
+    """
+    Idempotently seed all 120+ foods and backfill Phase 7 per-100g fields
+    on existing rows without deleting or duplicating records.
+    """
+    existing_by_name = {
+        food.food_name.lower(): food
+        for food in db.scalars(select(Food)).all()
+    }
+
+    # Normalize legacy Phase 3 placeholder names safely if unreferenced duplicate doesn't exist
+    legacy_renames = {
+        "rice": "White Rice",
+        "channa": "Black Channa",
+        "steamed broccoli": "Broccoli",
+    }
+    for old_lower, new_name in legacy_renames.items():
+        if old_lower in existing_by_name and new_name.lower() not in existing_by_name:
+            old_row = existing_by_name.pop(old_lower)
+            old_row.food_name = new_name
+            existing_by_name[new_name.lower()] = old_row
+
     added = 0
-    for item in SAMPLE_FOOD_SEED:
-        if item["food_name"] not in existing_names:
-            db.add(Food(**item))
-            existing_names.add(item["food_name"])
+    updated = 0
+    for item in FOOD_DATASET_100_PLUS:
+        key = item["food_name"].lower()
+        existing = existing_by_name.get(key)
+        if existing is None:
+            new_food = Food(**item)
+            db.add(new_food)
+            existing_by_name[key] = new_food
             added += 1
-    if added:
+        elif not existing.serving_options_json or existing.calories_per_100g == 0:
+            # Backfill Phase 7 per-100g metadata onto pre-Phase-7 rows cleanly
+            for field, value in item.items():
+                setattr(existing, field, value)
+            updated += 1
+
+    if added or updated:
         db.commit()
     return added
 
 
 def ensure_demo_user_and_defaults(db: Session) -> User:
-    """Ensure the demo user exists for single-user Phase 3 testing without JWT."""
+    """Ensure the demo user exists for quick testing."""
     demo_email = "aarav.sharma@example.com"
     user = db.scalar(select(User).where(User.email == demo_email))
     if not user:
@@ -236,4 +91,3 @@ def ensure_demo_user_and_defaults(db: Session) -> User:
         db.commit()
         db.refresh(user)
     return user
-

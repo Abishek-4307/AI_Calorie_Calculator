@@ -72,3 +72,19 @@ def get_current_user(
             detail="Authenticated user account not found or inactive.",
         )
     return user
+
+
+def get_optional_user(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> User | None:
+    """Return authenticated user if valid JWT is present, else None (never throws 401)."""
+    token, _ = _extract_token(request)
+    if not token:
+        return None
+    try:
+        payload = decode_access_token(token)
+        user_id = int(payload["sub"])
+    except (HTTPException, KeyError, TypeError, ValueError):
+        return None
+    return db.scalar(select(User).where(User.user_id == user_id, User.is_active.is_(True)))

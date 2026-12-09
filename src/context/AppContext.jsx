@@ -68,7 +68,7 @@ export function AppProvider({ children }) {
 
     try {
       const [foodsRes, diaryRes, weightRes] = await Promise.all([
-        api.getFoods(),
+        api.getFoods({ page: 1, page_size: 200 }),
         api.getDiary(),
         api.getWeightHistory(),
       ])

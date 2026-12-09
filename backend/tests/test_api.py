@@ -330,7 +330,7 @@ def test_user_data_isolation_across_diary_users_and_scanner(test_client):
     assert client.get(f"/api/users/{u1['user_id']}", headers=h2).status_code == 403
 
     # Seeded foods available; User 1 logs Idli
-    foods = client.get("/api/foods").json()["foods"]
+    foods = client.get("/api/foods/search?q=Idli").json()["foods"]
     idli = next(f for f in foods if f["food_name"] == "Idli")
     added = client.post(
         "/api/diary",

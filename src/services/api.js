@@ -79,12 +79,29 @@ export const api = {
 
   getDashboard: () => http.get('/api/dashboard'),
 
-  getFoods: ({ search = '', category = '' } = {}) => {
-    const params = {}
+  getFoods: ({ search = '', category = '', page = 1, page_size = 24 } = {}) => {
+    const params = { page, page_size }
     if (search.trim()) params.search = search.trim()
     if (category && category !== 'All') params.category = category
     return http.get('/api/foods', { params })
   },
+
+  searchFoods: ({ q = '', page = 1, page_size = 24 } = {}) =>
+    http.get('/api/foods/search', { params: { q, page, page_size } }),
+
+  getFoodsByCategory: (category, { page = 1, page_size = 24 } = {}) =>
+    http.get(`/api/foods/category/${encodeURIComponent(category)}`, {
+      params: { page, page_size },
+    }),
+
+  calculateFoodNutrition: (payload) => http.post('/api/foods/calculate', payload),
+
+  getFavoriteFoods: ({ page = 1, page_size = 50 } = {}) =>
+    http.get('/api/foods/favorites', { params: { page, page_size } }),
+
+  addFavoriteFood: (foodId) => http.post(`/api/foods/${encodeURIComponent(foodId)}/favorite`),
+
+  removeFavoriteFood: (foodId) => http.delete(`/api/foods/${encodeURIComponent(foodId)}/favorite`),
 
   getFoodById: (foodId) => http.get(`/api/foods/${encodeURIComponent(foodId)}`),
 

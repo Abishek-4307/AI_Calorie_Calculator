@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
+  Calculator,
   Check,
   Droplets,
   History,
@@ -12,6 +13,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Wheat,
 } from 'lucide-react'
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts'
@@ -21,6 +23,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Select } from '@/components/ui/select'
 import { useApp } from '@/context/AppContext'
 import { api } from '@/services/api'
 import { toast } from 'sonner'
@@ -80,6 +83,14 @@ export default function NutritionCalculator() {
   const [customWaterMl, setCustomWaterMl] = useState('300')
   const [formErrors, setFormErrors] = useState({})
 
+  // Phase 7 Food Database lookup integration
+  const [lookupQuery, setLookupQuery] = useState('')
+  const [lookupFoods, setLookupFoods] = useState([])
+  const [lookupFoodId, setLookupFoodId] = useState('')
+  const [lookupGrams, setLookupGrams] = useState('150')
+  const [lookupResult, setLookupResult] = useState(null)
+  const [isLookingUp, setIsLookingUp] = useState(false)
+
   const applySummaryToState = useCallback(
     (data) => {
       setSummary(data)
@@ -127,6 +138,42 @@ export default function NutritionCalculator() {
   useEffect(() => {
     loadNutrition()
   }, [loadNutrition])
+
+  useEffect(() => {
+    let active = true
+    api
+      .getFoods({ search: lookupQuery, page: 1, page_size: 20 })
+      .then((res) => {
+        if (!active) return
+        const items = res.foods || []
+        setLookupFoods(items)
+        if (items.length > 0 && !items.some((f) => String(f.food_id) === String(lookupFoodId))) {
+          setLookupFoodId(String(items[0].food_id))
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [lookupQuery, lookupFoodId])
+
+  const handleFoodLookupCalculate = async () => {
+    const fid = Number(lookupFoodId)
+    const grams = Number(lookupGrams)
+    if (!fid || !grams || grams <= 0 || grams > 5000) {
+      toast.error('Select a food and enter a valid quantity between 1 g and 5,000 g.')
+      return
+    }
+    setIsLookingUp(true)
+    try {
+      const res = await api.calculateFoodNutrition({ food_id: fid, quantity_grams: grams })
+      setLookupResult(res)
+    } catch (err) {
+      toast.error(err.message || 'Unable to calculate food nutrition.')
+    } finally {
+      setIsLookingUp(false)
+    }
+  }
 
   const buildPayload = (overridePlan = null, usePlanPresetsOnly = false) => {
     const activePlan = overridePlan || planType
@@ -872,6 +919,124 @@ export default function NutritionCalculator() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Phase 7 Food Lookup Integration */}
+      <Card>
+        <CardHeader className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+          <div>
+            <div className="flex items-center gap-2">
+              <Calculator className="h-5 w-5 text-emerald-600" />
+              <CardTitle>Food Nutrition Lookup (Phase 7)</CardTitle>
+            </div>
+            <CardDescription className="mt-1">
+              Look up any Indian or international food and preview how it fits your daily macro
+              targets
+            </CardDescription>
+          </div>
+          <Link to="/food-database">
+            <Button variant="outline" size="sm">
+              Browse Full Food Database
+            </Button>
+          </Link>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-12">
+            <div className="relative sm:col-span-4">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input
+                placeholder="Filter foods (e.g., Idli, Chicken)..."
+                value={lookupQuery}
+                onChange={(e) => setLookupQuery(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+
+            <div className="sm:col-span-4">
+              <Select
+                aria-label="Select food for lookup"
+                value={lookupFoodId}
+                onChange={(e) => setLookupFoodId(e.target.value)}
+              >
+                {lookupFoods.map((f) => (
+                  <option key={f.food_id} value={String(f.food_id)}>
+                    {f.food_name} ({f.calories_per_100g} kcal/100g)
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <Input
+                type="number"
+                min="1"
+                max="5000"
+                step="10"
+                value={lookupGrams}
+                onChange={(e) => setLookupGrams(e.target.value)}
+                aria-label="Quantity in grams"
+                placeholder="Grams"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <Button
+                type="button"
+                className="w-full"
+                onClick={handleFoodLookupCalculate}
+                disabled={isLookingUp}
+              >
+                {isLookingUp ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Lookup'}
+              </Button>
+            </div>
+          </div>
+
+          {lookupResult && (
+            <div className="grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/50 p-4 sm:grid-cols-5">
+              <div>
+                <p className="text-xs font-semibold text-slate-900">
+                  {lookupResult.food_name} ({lookupResult.quantity_grams} g)
+                </p>
+                <p className="text-xs text-slate-500">
+                  {lookupResult.calories} kcal (
+                  {Math.round((lookupResult.calories / summary.daily_calories) * 100)}% of daily)
+                </p>
+              </div>
+              <div className="text-xs">
+                <span className="text-slate-500">Protein: </span>
+                <strong className="text-emerald-700 tabular-nums">{lookupResult.protein} g</strong>
+                <span className="block text-[11px] text-slate-400">
+                  {Math.round((lookupResult.protein / summary.protein_grams) * 100)}% of target
+                </span>
+              </div>
+              <div className="text-xs">
+                <span className="text-slate-500">Carbs: </span>
+                <strong className="text-slate-900 tabular-nums">
+                  {lookupResult.carbohydrates} g
+                </strong>
+                <span className="block text-[11px] text-slate-400">
+                  {Math.round((lookupResult.carbohydrates / summary.carbohydrates_grams) * 100)}%
+                  of target
+                </span>
+              </div>
+              <div className="text-xs">
+                <span className="text-slate-500">Fat: </span>
+                <strong className="text-slate-900 tabular-nums">{lookupResult.fat} g</strong>
+                <span className="block text-[11px] text-slate-400">
+                  {Math.round((lookupResult.fat / summary.fat_grams) * 100)}% of target
+                </span>
+              </div>
+              <div className="text-xs">
+                <span className="text-slate-500">Fiber: </span>
+                <strong className="text-slate-900 tabular-nums">{lookupResult.fiber} g</strong>
+                <span className="block text-[11px] text-slate-400">
+                  {Math.round((lookupResult.fiber / summary.fiber_grams) * 100)}% of target
+                </span>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Nutrition History */}
       {history.length > 0 && (

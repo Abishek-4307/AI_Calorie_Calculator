@@ -69,3 +69,8 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    favorite_foods: Mapped[list["FavoriteFood"]] = relationship(
+        "FavoriteFood",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
