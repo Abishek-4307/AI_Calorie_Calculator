@@ -1,8 +1,10 @@
-"""AI Food Scanner upload and Phase 8 placeholder analysis endpoints."""
+"""AI Food Scanner prediction, supported classes, status, and upload endpoints."""
 
 from pathlib import Path
 from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy.orm import Session
+
 from app.config import (
     ALLOWED_IMAGE_EXTENSIONS,
     ALLOWED_IMAGE_MIME_TYPES,
@@ -10,13 +12,24 @@ from app.config import (
     MAX_UPLOAD_SIZE_MB,
     UPLOAD_DIR,
 )
+from app.database import get_db
 from app.models.user import User
 from app.schemas.food_schema import (
     ScannerAnalyzeRequest,
     ScannerAnalyzeResponse,
+    ScannerClassesResponse,
+    ScannerPredictResponse,
+    ScannerStatusResponse,
     ScannerUploadResponse,
 )
 from app.services.auth_context import get_current_user
+from app.services.food_recognition_service import food_recognition_service
+from app.services.image_service import (
+    cleanup_temp_file,
+    save_temp_image,
+    validate_image_size,
+    validate_upload_metadata,
+)
 
 router = APIRouter(prefix="/api/scanner", tags=["Food Scanner"])
 
@@ -96,4 +109,64 @@ def analyze_food_image(
         ai_implemented=False,
         message="AI food recognition will be implemented in Phase 8. Image upload was received, and no AI nutrition prediction was generated in Phase 2.",
     )
+
+
+@router.get(
+    "/status",
+    response_model=ScannerStatusResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get AI food recognition model status",
+    description="Returns whether the trained Keras MobileNetV2 food classification model is loaded, its supported class count, and confidence threshold.",
+)
+def get_scanner_status():
+    return ScannerStatusResponse(**food_recognition_service.get_status())
+
+
+@router.get(
+    "/classes",
+    response_model=ScannerClassesResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List supported food classification labels",
+    description="Returns the food classes configured for the loaded AI food classification model.",
+)
+def get_scanner_classes():
+    classes = food_recognition_service.get_supported_classes()
+    return ScannerClassesResponse(
+        count=len(classes),
+        classes=classes,
+        model_loaded=food_recognition_service.predictor.is_loaded,
+    )
+
+
+@router.post(
+    "/predict",
+    response_model=ScannerPredictResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Recognize food from an uploaded image",
+    description=(
+        "Accepts a JPG, JPEG, PNG, or WEBP food image via multipart/form-data for authenticated users, "
+        "validates and preprocesses it via temporary safe storage (cleaned up immediately after inference), "
+        "runs MobileNetV2 classification, and matches the predicted food against the PostgreSQL food database."
+    ),
+)
+async def predict_food_from_image(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ext, _content_type = validate_upload_metadata(file)
+    contents = await file.read()
+    validate_image_size(contents)
+
+    temp_path: Path | None = None
+    try:
+        temp_path = save_temp_image(contents, ext)
+        result = food_recognition_service.predict_food_image(
+            image_source=temp_path,
+            db=db,
+            user_id=current_user.user_id,
+        )
+        return ScannerPredictResponse(**result)
+    finally:
+        cleanup_temp_file(temp_path)
 

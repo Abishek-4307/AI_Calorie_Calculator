@@ -212,3 +212,37 @@ class ScannerAnalyzeResponse(BaseModel):
     filename: str | None = None
     ai_implemented: bool = False
     message: str
+
+
+class ScannerPredictionItem(BaseModel):
+    food_name: str
+    confidence: float = Field(..., ge=0.0, le=1.0)
+
+
+class ScannerPredictResponse(BaseModel):
+    success: bool
+    predicted_food: str
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    confidence_threshold: float = Field(..., ge=0.0, le=1.0)
+    low_confidence: bool
+    alternatives: list[ScannerPredictionItem] = Field(default_factory=list)
+    database_match: bool
+    matched_food: FoodItemResponse | None = None
+    suggested_foods: list[FoodItemResponse] = Field(default_factory=list)
+    latency_ms: float = Field(..., ge=0.0)
+    message: str
+
+
+class ScannerClassesResponse(BaseModel):
+    count: int
+    classes: list[str]
+    model_loaded: bool
+
+
+class ScannerStatusResponse(BaseModel):
+    model_loaded: bool
+    model_name: str
+    architecture: str
+    supported_class_count: int
+    confidence_threshold: float
+    status_message: str

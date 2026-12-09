@@ -156,4 +156,20 @@ export const api = {
   },
 
   analyzeScannerImage: (filename) => http.post('/api/scanner/analyze', { filename }),
+
+  getScannerStatus: () => http.get('/api/scanner/status'),
+
+  getScannerClasses: () => http.get('/api/scanner/classes'),
+
+  predictFoodImage: (file, onUploadProgress) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return http.post('/api/scanner/predict', formData, {
+      onUploadProgress: (progressEvent) => {
+        if (!onUploadProgress || !progressEvent.total) return
+        const pct = Math.min(100, Math.round((progressEvent.loaded * 100) / progressEvent.total))
+        onUploadProgress(pct)
+      },
+    })
+  },
 }

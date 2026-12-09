@@ -1,0 +1,14 @@
+{
+  "model_name": "NutriPulse-MobileNetV2-FoodClassifier",
+  "architecture": "MobileNetV2",
+  "weights": "imagenet_transfer_learning",
+  "input_width": 224,
+  "input_height": 224,
+  "channels": 3,
+  "normalization": "mobilenet_v2",
+  "confidence_threshold": 0.60,
+  "top_k": 5,
+  "num_classes": 20,
+  "model_filename": "food_classifier.keras"
+}
+

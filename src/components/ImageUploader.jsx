@@ -4,12 +4,17 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
 
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+const ALLOWED_IMAGE_EXT_RE = /\.(jpe?g|png|webp)$/i
+
 export function ImageUploader({
   imagePreview,
   onImageSelect,
   onRemoveImage,
   onAnalyze,
   isAnalyzing = false,
+  uploadProgress = 0,
 }) {
   const fileInputRef = useRef(null)
   const videoRef = useRef(null)
@@ -36,8 +41,15 @@ export function ImageUploader({
 
   const processFile = (file) => {
     if (!file) return
-    if (!file.type.startsWith('image/')) {
-      toast.error('Please upload a valid image file (JPG, JPEG, or PNG).')
+    const typeOk =
+      ALLOWED_IMAGE_TYPES.includes((file.type || '').toLowerCase()) ||
+      ALLOWED_IMAGE_EXT_RE.test(file.name || '')
+    if (!typeOk) {
+      toast.error('Unsupported file format. Please upload a JPG, JPEG, PNG, or WEBP image.')
+      return
+    }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      toast.error('Image exceeds the 5 MB limit. Please select a smaller file.')
       return
     }
     const reader = new FileReader()
@@ -160,10 +172,29 @@ export function ImageUploader({
                 ) : (
                   <Sparkles className="h-4 w-4" />
                 )}
-                {isAnalyzing ? 'Uploading & Checking...' : 'Analyze Food'}
+                {isAnalyzing
+                  ? uploadProgress > 0 && uploadProgress < 100
+                    ? `Uploading (${uploadProgress}%)...`
+                    : 'Analyzing Food...'
+                  : 'Analyze Food'}
               </Button>
             </div>
           </div>
+          {isAnalyzing ? (
+            <div className="border-t border-slate-100 bg-slate-50 px-4 py-2.5">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-all duration-200"
+                  style={{ width: `${Math.max(uploadProgress, 12)}%` }}
+                />
+              </div>
+              <p className="mt-1 text-center text-xs text-slate-500">
+                {uploadProgress < 100
+                  ? `Uploading image (${uploadProgress}%)...`
+                  : 'Running MobileNetV2 food classification...'}
+              </p>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div
@@ -187,7 +218,7 @@ export function ImageUploader({
             Drag & drop your meal photo here
           </h3>
           <p className="mt-1 max-w-sm text-sm text-slate-500">
-            Supports JPG, JPEG, or PNG images (max 5 MB). Or use your device camera to capture your plate.
+            Supports JPG, JPEG, PNG, or WEBP images (max 5 MB). Or use your device camera to capture your plate.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -206,7 +237,7 @@ export function ImageUploader({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
         onChange={handleFileChange}
         className="hidden"
       />
