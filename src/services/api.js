@@ -1,6 +1,21 @@
 import axios from 'axios'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+const rawApiUrl = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
+const API_BASE_URL = rawApiUrl || 'http://localhost:8000'
+const CSRF_STORAGE_KEY = 'nutripulse_csrf_token'
+
+let inMemoryCsrfToken = null
+
+export function setCsrfToken(token) {
+  inMemoryCsrfToken = token || null
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    if (token) {
+      window.sessionStorage.setItem(CSRF_STORAGE_KEY, token)
+    } else {
+      window.sessionStorage.removeItem(CSRF_STORAGE_KEY)
+    }
+  }
+}
 
 function getCookieValue(name) {
   if (typeof document === 'undefined') return null
@@ -14,9 +29,18 @@ function getCookieValue(name) {
   return null
 }
 
+function resolveCsrfToken() {
+  if (inMemoryCsrfToken) return inMemoryCsrfToken
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    const stored = window.sessionStorage.getItem(CSRF_STORAGE_KEY)
+    if (stored) return stored
+  }
+  return getCookieValue('csrf_token')
+}
+
 function extractErrorMessage(error) {
   if (!error.response) {
-    return 'Unable to reach backend server. Ensure FastAPI is running on port 8000.'
+    return 'Unable to reach the NutriPulse API server. Please check your connection and try again.'
   }
   const data = error.response.data
   if (typeof data?.detail === 'string') {
@@ -39,7 +63,7 @@ const http = axios.create({
 http.interceptors.request.use((config) => {
   const method = (config.method || 'get').toLowerCase()
   if (['post', 'put', 'patch', 'delete'].includes(method)) {
-    const csrfToken = getCookieValue('csrf_token')
+    const csrfToken = resolveCsrfToken()
     if (csrfToken) {
       config.headers['X-CSRF-Token'] = csrfToken
     }

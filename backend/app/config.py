@@ -1,4 +1,4 @@
-"""Backend configuration loaded from environment variables."""
+"""Backend configuration loaded from environment variables (development & production)."""
 
 import os
 from pathlib import Path
@@ -9,11 +9,22 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 
-def _normalize_database_url(raw_url: str) -> str:
-    """Safely percent-encode unencoded special characters (e.g. '@') in DB password."""
-    if "://" not in raw_url or "@" not in raw_url:
+def normalize_database_url(raw_url: str) -> str:
+    """
+    Normalize DATABASE_URL for SQLAlchemy + psycopg[binary]:
+    - Converts Render's `postgres://` or `postgresql://` scheme to `postgresql+psycopg://`.
+    - Safely percent-encodes unencoded special characters (e.g. '@') in DB password.
+    """
+    if "://" not in raw_url:
         return raw_url
+
     scheme, rest = raw_url.split("://", 1)
+    if scheme in ("postgres", "postgresql"):
+        scheme = "postgresql+psycopg"
+
+    if "@" not in rest:
+        return f"{scheme}://{rest}"
+
     if "/" in rest:
         authority, db_path = rest.split("/", 1)
         path_part = f"/{db_path}"
@@ -21,10 +32,10 @@ def _normalize_database_url(raw_url: str) -> str:
         authority, path_part = rest, ""
 
     if "@" not in authority:
-        return raw_url
+        return f"{scheme}://{rest}"
     userinfo, hostport = authority.rsplit("@", 1)
     if ":" not in userinfo:
-        return raw_url
+        return f"{scheme}://{authority}{path_part}"
     username, password = userinfo.split(":", 1)
     if any(ch in password for ch in "@:/?#[]!$&'()*+,;="):
         password = quote(password, safe="")
@@ -32,36 +43,53 @@ def _normalize_database_url(raw_url: str) -> str:
 
 
 def get_cors_origins() -> list[str]:
+    """
+    Build explicit allowed CORS origins (never '*' when allow_credentials=True).
+    Combines CORS_ORIGINS and optional FRONTEND_URL.
+    """
     raw = os.getenv(
         "CORS_ORIGINS",
         "http://localhost:5173,http://127.0.0.1:5173",
     )
-    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+    origins = [
+        origin.strip().rstrip("/")
+        for origin in raw.split(",")
+        if origin.strip() and origin.strip() != "*"
+    ]
+    frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    if frontend_url and frontend_url != "*" and frontend_url not in origins:
+        origins.append(frontend_url)
+    return origins or ["http://localhost:5173"]
 
 
 APP_NAME = os.getenv("APP_NAME", "AI Calorie Tracker Backend")
-APP_ENV = os.getenv("APP_ENV", "development")
+APP_ENV = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
+IS_PRODUCTION = APP_ENV == "production"
 CORS_ORIGINS = get_cors_origins()
 
 _raw_database_url = os.getenv("DATABASE_URL")
 if not _raw_database_url:
     raise RuntimeError(
-        "DATABASE_URL is not configured. Set it in backend/.env before starting the server."
+        "DATABASE_URL is not configured. Set it in backend/.env or cloud environment variables."
     )
-DATABASE_URL = _normalize_database_url(_raw_database_url)
+DATABASE_URL = normalize_database_url(_raw_database_url)
 
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY") or os.getenv("SECRET_KEY")
 if not JWT_SECRET_KEY:
     raise RuntimeError(
-        "JWT_SECRET_KEY is not configured. Set a strong secret in backend/.env."
+        "JWT_SECRET_KEY / SECRET_KEY is not configured. Set a strong secret in environment variables."
     )
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(
+    os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES")
+    or os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES")
+    or "60"
+)
 
 COOKIE_NAME = os.getenv("COOKIE_NAME", "access_token")
 CSRF_COOKIE_NAME = os.getenv("CSRF_COOKIE_NAME", "csrf_token")
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").strip().lower() == "true"
-COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax").strip().lower()
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true" if IS_PRODUCTION else "false").strip().lower() == "true"
+COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "none" if IS_PRODUCTION else "lax").strip().lower()
 
 _upload_dir_raw = os.getenv("UPLOAD_DIR", "uploads")
 UPLOAD_DIR = (
