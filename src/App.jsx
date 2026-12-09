@@ -41,7 +41,6 @@ export default function App() {
               <Route element={<DashboardLayout />}>
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/profile" element={<Profile />} />
-                <Route path="/nutrition-calculator" element={<NutritionCalculator />} />
                 <Route path="/food-scanner" element={<FoodScanner />} />
                 <Route path="/food-database" element={<FoodDatabase />} />
                 <Route path="/food-diary" element={<FoodDiary />} />
@@ -51,6 +50,7 @@ export default function App() {
 
                 <Route element={<ProfileRequiredRoute />}>
                   <Route path="/calorie-calculator" element={<CalorieCalculator />} />
+                  <Route path="/nutrition-calculator" element={<NutritionCalculator />} />
                 </Route>
               </Route>
             </Route>

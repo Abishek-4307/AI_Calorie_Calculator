@@ -53,3 +53,19 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    nutrition_goal: Mapped["NutritionGoal | None"] = relationship(
+        "NutritionGoal",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    nutrition_history: Mapped[list["NutritionHistory"]] = relationship(
+        "NutritionHistory",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    water_logs: Mapped[list["WaterLog"]] = relationship(
+        "WaterLog",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )

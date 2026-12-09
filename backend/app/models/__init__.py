@@ -6,6 +6,7 @@ from app.models.food import Food
 from app.models.food_diary import FoodDiary
 from app.models.weight_history import WeightHistory
 from app.models.calorie_record import CaloriePreference, CalorieHistory
+from app.models.nutrition import NutritionGoal, NutritionHistory, WaterLog
 
 __all__ = [
     "User",
@@ -15,4 +16,7 @@ __all__ = [
     "WeightHistory",
     "CaloriePreference",
     "CalorieHistory",
+    "NutritionGoal",
+    "NutritionHistory",
+    "WaterLog",
 ]

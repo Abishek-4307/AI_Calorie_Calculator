@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.calorie_record import CaloriePreference
 from app.models.food_diary import FoodDiary
+from app.models.nutrition import NutritionGoal
 from app.models.profile import UserProfile
 from app.models.user import User
 from app.schemas.food_schema import DashboardResponse
@@ -75,14 +76,18 @@ def get_dashboard_summary(
     calories_consumed = round(sum(e.total_calories for e in entries))
     remaining_calories = max(0, daily_calorie_target - calories_consumed)
 
+    nutrition_goal = db.scalar(
+        select(NutritionGoal).where(NutritionGoal.user_id == current_user.user_id)
+    )
+
     return DashboardResponse(
         daily_calorie_target=daily_calorie_target,
         calories_consumed=calories_consumed,
         remaining_calories=remaining_calories,
         protein_consumed=round(sum(e.total_protein for e in entries), 1),
-        protein_target=150.0,
+        protein_target=nutrition_goal.protein_grams if nutrition_goal else 150.0,
         carbohydrates_consumed=round(sum(e.total_carbohydrates for e in entries), 1),
-        carbohydrate_target=220.0,
+        carbohydrate_target=nutrition_goal.carbohydrates_grams if nutrition_goal else 220.0,
         fat_consumed=round(sum(e.total_fat for e in entries), 1),
-        fat_target=68.0,
+        fat_target=nutrition_goal.fat_grams if nutrition_goal else 68.0,
     )

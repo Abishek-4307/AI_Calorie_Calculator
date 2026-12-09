@@ -112,6 +112,18 @@ export const api = {
 
   getDailyNutrition: () => http.get('/api/nutrition/daily'),
 
+  getNutritionSummary: () => http.get('/api/nutrition/summary'),
+
+  calculateNutrition: (payload) => http.post('/api/nutrition/calculate', payload),
+
+  updateNutritionPreferences: (payload) => http.put('/api/nutrition/preferences', payload),
+
+  getNutritionHistory: (limit = 8) => http.get('/api/nutrition/history', { params: { limit } }),
+
+  logWaterIntake: (payload) => http.post('/api/nutrition/water', payload),
+
+  resetTodayWater: () => http.delete('/api/nutrition/water/today'),
+
   getCalorieSummary: () => http.get('/api/calorie/summary'),
 
   calculateCalories: (payload) => http.post('/api/calorie/calculate', payload),
