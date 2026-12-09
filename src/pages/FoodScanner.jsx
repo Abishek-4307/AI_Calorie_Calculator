@@ -4,9 +4,13 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  Eye,
   Info,
+  Layers,
   Loader2,
   Plus,
+  Ruler,
+  Scale,
   ScanLine,
   Search,
   Sparkles,
@@ -37,13 +41,25 @@ function mapScannerError(err) {
   if (status === 503) {
     return (
       detail ||
-      'AI recognition model is not loaded on the server yet. You can select a food manually below.'
+      'AI classifier model is not loaded on the server yet. Select a food manually below to run OpenCV portion estimation and nutrition calculation.'
     )
   }
   if (status === 401) {
     return 'Please sign in again to use the AI Food Scanner.'
   }
   return detail || 'Unable to analyze food image right now.'
+}
+
+function buildFallbackPresets(foodRecord) {
+  const base = Number(foodRecord?.default_serving_size) > 0 ? Number(foodRecord.default_serving_size) : 150
+  const small = Math.max(25, Math.round((base * 0.75) / 5) * 5)
+  const med = Math.max(35, Math.round(base / 5) * 5)
+  const large = Math.max(med + 25, Math.round((base * 1.5) / 5) * 5)
+  return [
+    { label: 'Small', grams: small },
+    { label: 'Medium', grams: med },
+    { label: 'Large', grams: large },
+  ]
 }
 
 export default function FoodScanner() {
@@ -55,20 +71,29 @@ export default function FoodScanner() {
   const [uploadProgress, setUploadProgress] = useState(0)
 
   const [scannerStatus, setScannerStatus] = useState(null)
+  const [portionStatus, setPortionStatus] = useState(null)
   const [supportedClasses, setSupportedClasses] = useState([])
   const [statusLoading, setStatusLoading] = useState(true)
 
-  const [prediction, setPrediction] = useState(null)
+  // Phase 9 Calibration & Depth Options
+  const [referenceObject, setReferenceObject] = useState('none')
+  const [referenceKnownCm, setReferenceKnownCm] = useState('')
+  const [estimatedDepthCm, setEstimatedDepthCm] = useState('')
+  const [showOverlay, setShowOverlay] = useState(true)
+
+  const [analysisResult, setAnalysisResult] = useState(null)
   const [scanError, setScanError] = useState('')
 
-  // Selected food from DB (auto-matched from AI or chosen manually)
+  // Selected food from DB + Portion nutrition state
   const [activeFood, setActiveFood] = useState(null)
   const [gramsInput, setGramsInput] = useState('')
+  const [quantitySource, setQuantitySource] = useState('ai_estimated')
+  const [portionPresets, setPortionPresets] = useState([])
   const [calculatedNutrition, setCalculatedNutrition] = useState(null)
   const [isCalculating, setIsCalculating] = useState(false)
   const [selectedMeal, setSelectedMeal] = useState('Lunch')
 
-  // Manual search fallback
+  // Manual search fallback / override
   const [showManualSearch, setShowManualSearch] = useState(false)
   const [manualQuery, setManualQuery] = useState('')
   const [manualResults, setManualResults] = useState([])
@@ -79,13 +104,15 @@ export default function FoodScanner() {
     async function loadScannerMetadata() {
       setStatusLoading(true)
       try {
-        const [statusData, classesData] = await Promise.all([
+        const [statusData, classesData, pStatusData] = await Promise.all([
           api.getScannerStatus(),
           api.getScannerClasses(),
+          api.getPortionStatus(),
         ])
         if (!active) return
         setScannerStatus(statusData)
         setSupportedClasses(classesData?.classes || [])
+        setPortionStatus(pStatusData)
       } catch {
         if (!active) return
         setScannerStatus(null)
@@ -99,46 +126,56 @@ export default function FoodScanner() {
     }
   }, [])
 
-  const applySelectedFood = useCallback(async (foodRecord) => {
+  const applyManualFoodSelection = useCallback((foodRecord, customGrams = null, sourceLabel = 'user_confirmed') => {
     setActiveFood(foodRecord)
     if (!foodRecord) {
       setCalculatedNutrition(null)
       setGramsInput('')
+      setPortionPresets([])
       return
     }
-    const defaultGrams = foodRecord.default_serving_size || 100
+    const presets = buildFallbackPresets(foodRecord)
+    setPortionPresets(presets)
+    const defaultGrams = customGrams || foodRecord.default_serving_size || 100
     setGramsInput(String(defaultGrams))
+    setQuantitySource(sourceLabel)
+
+    const factor = defaultGrams / 100
     setCalculatedNutrition({
-      calories: foodRecord.calories,
-      protein: foodRecord.protein,
-      carbohydrates: foodRecord.carbohydrates,
-      fat: foodRecord.fat,
-      fiber: foodRecord.fiber,
+      calories: Math.round((foodRecord.calories_per_100g ?? foodRecord.calories) * factor * 10) / 10,
+      protein: Math.round((foodRecord.protein_per_100g ?? foodRecord.protein) * factor * 10) / 10,
+      carbohydrates:
+        Math.round((foodRecord.carbohydrates_per_100g ?? foodRecord.carbohydrates) * factor * 10) / 10,
+      fat: Math.round((foodRecord.fat_per_100g ?? foodRecord.fat) * factor * 10) / 10,
+      fiber: Math.round((foodRecord.fiber_per_100g ?? foodRecord.fiber) * factor * 10) / 10,
       quantity_grams: defaultGrams,
+      is_estimate: true,
     })
   }, [])
 
   const handleImageSelect = (dataUrl, file) => {
     setSelectedFile(file)
     setPreviewUrl(dataUrl)
-    setPrediction(null)
+    setAnalysisResult(null)
     setScanError('')
     setActiveFood(null)
     setCalculatedNutrition(null)
+    setPortionPresets([])
     setUploadProgress(0)
   }
 
   const handleRemove = () => {
     setSelectedFile(null)
     setPreviewUrl('')
-    setPrediction(null)
+    setAnalysisResult(null)
     setScanError('')
     setActiveFood(null)
     setCalculatedNutrition(null)
+    setPortionPresets([])
     setUploadProgress(0)
   }
 
-  const handleAnalyze = async () => {
+  const runPortionAnalysis = async (overrideFood = null) => {
     if (!selectedFile) {
       toast.error('Please upload or capture a food photo first.')
       return
@@ -147,32 +184,53 @@ export default function FoodScanner() {
     setIsAnalyzing(true)
     setUploadProgress(5)
     setScanError('')
-    setPrediction(null)
-    setActiveFood(null)
-    setCalculatedNutrition(null)
 
     try {
-      const response = await api.predictFoodImage(selectedFile, (pct) => setUploadProgress(pct))
+      const options = {
+        reference_object: referenceObject,
+        reference_known_cm: referenceKnownCm ? Number(referenceKnownCm) : undefined,
+        estimated_depth_cm: estimatedDepthCm ? Number(estimatedDepthCm) : undefined,
+      }
+      if (overrideFood?.food_id) {
+        options.confirmed_food_id = overrideFood.food_id
+      }
+
+      const response = await api.analyzeFoodPortion(selectedFile, options, (pct) => setUploadProgress(pct))
       setUploadProgress(100)
-      setPrediction(response)
+      setAnalysisResult(response)
+      setPortionPresets(response.portion_presets || [])
 
       if (response.matched_food) {
-        await applySelectedFood(response.matched_food)
+        setActiveFood(response.matched_food)
+        if (response.portion?.estimated_grams) {
+          setGramsInput(String(response.portion.estimated_grams))
+          setQuantitySource(response.portion.quantity_source || 'ai_estimated')
+          setCalculatedNutrition(response.estimated_nutrition)
+        } else {
+          const fallbackG = response.matched_food.default_serving_size || 100
+          setGramsInput(String(fallbackG))
+          setQuantitySource('user_confirmed')
+          await handleRecalculatePortion(fallbackG, 'user_confirmed', response.matched_food.food_id)
+        }
         setShowManualSearch(false)
       } else {
+        setActiveFood(null)
+        setCalculatedNutrition(null)
         setShowManualSearch(true)
         setManualQuery(response.predicted_food || '')
       }
 
-      if (response.low_confidence) {
-        toast.warning(
-          `Low confidence (${Math.round(response.confidence * 100)}%). Please verify the food manually.`
+      if (!response.portion?.supported_food_type) {
+        toast.info(
+          `Automatic portion estimation is not supported for "${response.predicted_food}". Please select grams manually.`
         )
-      } else if (!response.database_match) {
-        toast.info(`Identified "${response.predicted_food}". Select a matching item from the food database.`)
+      } else if (response.manual_confirmation_required) {
+        toast.warning(
+          `Estimated ~${response.portion?.estimated_grams ?? '?'} g. Review and confirm portion weight below.`
+        )
       } else {
         toast.success(
-          `Identified ${response.predicted_food} (${Math.round(response.confidence * 100)}% confidence)`
+          `Identified ${response.predicted_food} (~${response.portion?.estimated_grams} g estimated)`
         )
       }
     } catch (err) {
@@ -204,22 +262,29 @@ export default function FoodScanner() {
     }
   }
 
-  const handleRecalculateGrams = async (newGrams) => {
-    if (!activeFood?.food_id) return
+  const handleRecalculatePortion = async (newGrams, sourceType = 'user_confirmed', explicitFoodId = null) => {
+    const targetFoodId = explicitFoodId ?? activeFood?.food_id
+    if (!targetFoodId) return
     const qty = Number(newGrams)
-    if (!Number.isFinite(qty) || qty <= 0) {
-      toast.error('Enter a valid quantity in grams (> 0).')
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 5000) {
+      toast.error('Enter a valid quantity in grams (1 to 5000 g).')
       return
     }
     setIsCalculating(true)
     try {
-      const res = await api.calculateFoodNutrition({
-        food_id: activeFood.food_id,
+      const res = await api.recalculatePortion({
+        food_id: targetFoodId,
         quantity_grams: qty,
+        quantity_source: sourceType,
       })
+      setGramsInput(String(res.quantity_grams))
+      setQuantitySource(res.quantity_source)
       setCalculatedNutrition(res)
+      if (sourceType === 'user_confirmed' || sourceType === 'preset') {
+        toast.success(`Updated nutrition for ${res.quantity_grams} g of ${res.food_name}.`)
+      }
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to compute nutrition for quantity.')
+      toast.error(err?.response?.data?.detail || 'Failed to recalculate nutrition for portion.')
     } finally {
       setIsCalculating(false)
     }
@@ -245,77 +310,117 @@ export default function FoodScanner() {
   }
 
   const modelLoaded = Boolean(scannerStatus?.model_loaded)
+  const portionInfo = analysisResult?.portion
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">AI Food Scanner</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            AI Food Scanner & Portion Estimator
+          </h1>
           <p className="text-sm text-slate-500">
-            Upload or capture a meal photo for MobileNetV2 food classification and PostgreSQL nutrition lookup.
+            Identify food items, segment the plate region with OpenCV, estimate portion grams, and calculate macros from PostgreSQL.
           </p>
         </div>
 
-        {statusLoading ? (
-          <Badge variant="outline" className="gap-1.5 px-3 py-1">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Checking AI Model...
-          </Badge>
-        ) : modelLoaded ? (
-          <Badge className="gap-1.5 bg-emerald-50 text-emerald-700 border-emerald-200 px-3 py-1">
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            {scannerStatus.architecture} Ready ({scannerStatus.supported_class_count} classes)
-          </Badge>
-        ) : (
-          <Badge variant="outline" className="gap-1.5 border-amber-200 bg-amber-50 text-amber-800 px-3 py-1">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            Model Not Loaded
-          </Badge>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {statusLoading ? (
+            <Badge variant="outline" className="gap-1.5 px-3 py-1">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Checking Scanner...
+            </Badge>
+          ) : (
+            <>
+              <Badge
+                variant="outline"
+                className={
+                  modelLoaded
+                    ? 'gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-700 px-3 py-1'
+                    : 'gap-1.5 border-amber-200 bg-amber-50 text-amber-800 px-3 py-1'
+                }
+              >
+                {modelLoaded ? (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                )}
+                {modelLoaded
+                  ? `${scannerStatus.architecture} (${scannerStatus.supported_class_count} classes)`
+                  : 'Classifier Not Loaded'}
+              </Badge>
+              {portionStatus?.available ? (
+                <Badge className="gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-700 px-3 py-1">
+                  <Scale className="h-3.5 w-3.5" />
+                  OpenCV Portion Engine Active
+                </Badge>
+              ) : null}
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Model Readiness & Supported Classes Info */}
-      <Card className={modelLoaded ? 'border-emerald-200 bg-emerald-50/40' : 'border-amber-200 bg-amber-50/50'}>
+      {/* Capabilities & Limitations Banner */}
+      <Card className="border-slate-200 bg-slate-50/70">
         <CardContent className="flex flex-col gap-3 p-4">
           <div className="flex items-start gap-3">
             <Cpu className={`mt-0.5 h-5 w-5 shrink-0 ${modelLoaded ? 'text-emerald-600' : 'text-amber-600'}`} />
             <div className="flex-1 text-sm">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="font-semibold text-slate-900">
-                  {scannerStatus?.model_name || 'NutriPulse MobileNetV2 Food Classifier'}
-                </p>
-                {scannerStatus ? (
-                  <span className="text-xs text-slate-500">
-                    Confidence threshold: {Math.round((scannerStatus.confidence_threshold || 0.6) * 100)}%
-                  </span>
-                ) : null}
-              </div>
-              <p className="mt-0.5 text-slate-600">
-                {scannerStatus?.status_message ||
-                  'Checking server model availability. Uploaded images are validated, temporarily processed, and immediately deleted.'}
+              <p className="font-semibold text-slate-900">
+                Phase 8 Classifier + Phase 9 OpenCV Portion Estimation
               </p>
+              <p className="mt-0.5 text-slate-600">
+                {portionStatus?.limitations_note ||
+                  'A single 2D photo provides approximate area-based weight estimates rather than exact physical weight. Always confirm or adjust grams manually.'}
+              </p>
+              {!modelLoaded ? (
+                <p className="mt-1 text-xs font-medium text-amber-800">
+                  Tip: While the MobileNetV2 .keras weights await training, you can upload any food photo and pick a dish via &quot;Choose Food Manually&quot; to run OpenCV segmentation and portion estimation immediately.
+                </p>
+              ) : null}
             </div>
           </div>
 
-          {supportedClasses.length > 0 ? (
-            <div className="border-t border-slate-200/70 pt-2.5">
-              <p className="mb-1.5 text-xs font-medium text-slate-600">
-                Supported Model Classes ({supportedClasses.length}):
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {supportedClasses.map((cls) => (
-                  <Badge key={cls} variant="outline" className="bg-white text-xs text-slate-700">
-                    {cls}
-                  </Badge>
-                ))}
+          <div className="grid gap-3 border-t border-slate-200/80 pt-2.5 sm:grid-cols-2">
+            {supportedClasses.length > 0 ? (
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-slate-600">
+                  Classifier Classes ({supportedClasses.length}):
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {supportedClasses.map((cls) => (
+                    <Badge key={cls} variant="outline" className="bg-white text-[11px] text-slate-700">
+                      {cls}
+                    </Badge>
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : null}
+            ) : null}
+
+            {portionStatus?.supported_food_types?.length > 0 ? (
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-slate-600">
+                  Supported Portion Food Groups ({portionStatus.supported_food_types.length}):
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {portionStatus.supported_food_types.map((grp) => (
+                    <Badge
+                      key={grp}
+                      variant="outline"
+                      className="border-emerald-200 bg-emerald-50/70 text-[11px] text-emerald-800"
+                    >
+                      {grp}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
         </CardContent>
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Upload & Camera Card */}
+        {/* Left: Upload, Camera & Optional Calibration */}
         <div className="lg:col-span-6 space-y-4">
           <Card>
             <CardHeader>
@@ -324,68 +429,168 @@ export default function FoodScanner() {
                 Upload or Capture Food Image
               </CardTitle>
               <CardDescription>
-                Supports JPG, JPEG, PNG, and WEBP (max 5 MB). Images are deleted immediately after inference.
+                Supports JPG, JPEG, PNG, and WEBP (max 5 MB). Images are deleted right after analysis.
               </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-4">
               <ImageUploader
                 imagePreview={previewUrl}
                 onImageSelect={handleImageSelect}
                 onRemoveImage={handleRemove}
-                onAnalyze={handleAnalyze}
+                onAnalyze={() => runPortionAnalysis()}
                 isAnalyzing={isAnalyzing}
                 uploadProgress={uploadProgress}
               />
+
+              {/* Optional Reference Calibration & Depth */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Ruler className="h-4 w-4 text-emerald-600" />
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Optional Calibration &amp; Depth Inputs
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <Label htmlFor="ref-object" className="text-xs">
+                      Reference Object
+                    </Label>
+                    <Select
+                      id="ref-object"
+                      className="mt-1"
+                      value={referenceObject}
+                      onChange={(e) => setReferenceObject(e.target.value)}
+                    >
+                      <option value="none">None (2D Frame)</option>
+                      <option value="standard_plate">Standard Plate</option>
+                      <option value="standard_spoon">Standard Spoon</option>
+                      <option value="reference_card">ISO Reference Card</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label htmlFor="ref-cm" className="text-xs">
+                      Ref Size (cm, opt.)
+                    </Label>
+                    <Input
+                      id="ref-cm"
+                      type="number"
+                      min="1"
+                      max="100"
+                      step="0.1"
+                      placeholder={referenceObject === 'standard_plate' ? '25.0' : 'Auto'}
+                      value={referenceKnownCm}
+                      onChange={(e) => setReferenceKnownCm(e.target.value)}
+                      className="mt-1"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="depth-cm" className="text-xs">
+                      Food Depth (cm, opt.)
+                    </Label>
+                    <Input
+                      id="depth-cm"
+                      type="number"
+                      min="0.2"
+                      max="30"
+                      step="0.1"
+                      placeholder="Heuristic"
+                      value={estimatedDepthCm}
+                      onChange={(e) => setEstimatedDepthCm(e.target.value)}
+                      className="mt-1"
+                    />
+                  </div>
+                </div>
+              </div>
             </CardContent>
           </Card>
+
+          {/* Visual Segmentation Overlay (Genuine OpenCV Output Only) */}
+          {portionInfo?.overlay_image_base64 ? (
+            <Card className="border-emerald-200">
+              <CardHeader className="pb-2">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-2 text-sm">
+                    <Layers className="h-4 w-4 text-emerald-600" />
+                    Detected Food Region (OpenCV Segmentation)
+                  </CardTitle>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowOverlay((v) => !v)}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    {showOverlay ? 'Show Original' : 'Show Mask Overlay'}
+                  </Button>
+                </div>
+                <CardDescription>
+                  Detected {portionInfo.region_count} region(s) covering{' '}
+                  {Math.round((portionInfo.detected_area_ratio || 0) * 1000) / 10}% of the frame.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950/5">
+                  <img
+                    src={showOverlay ? portionInfo.overlay_image_base64 : previewUrl}
+                    alt={showOverlay ? 'OpenCV detected food segmentation overlay' : 'Original uploaded food image'}
+                    className="max-h-64 w-full object-contain"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+          ) : null}
 
           {scanError ? (
             <Card className="border-rose-200 bg-rose-50/60">
               <CardContent className="flex items-start gap-3 p-4 text-sm text-rose-800">
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-                <div>
+                <div className="space-y-1">
                   <p className="font-semibold">Scanner Notice</p>
-                  <p className="mt-0.5">{scanError}</p>
+                  <p>{scanError}</p>
                 </div>
               </CardContent>
             </Card>
           ) : null}
         </div>
 
-        {/* Right: AI Prediction + Nutrition Lookup */}
+        {/* Right: Recognition + Portion Estimate + User Correction + Nutrition */}
         <div className="lg:col-span-6 space-y-5">
-          {prediction ? (
+          {analysisResult ? (
             <>
+              {/* 1. Food Recognition Result */}
               <Card>
                 <CardHeader className="pb-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <CardTitle className="flex items-center gap-2 text-base">
                       <Sparkles className="h-4 w-4 text-emerald-600" />
-                      AI Prediction Result
+                      Food Recognition
                     </CardTitle>
-                    <Badge
-                      variant={prediction.low_confidence ? 'outline' : 'default'}
-                      className={
-                        prediction.low_confidence
-                          ? 'border-amber-300 bg-amber-50 text-amber-800'
-                          : 'bg-emerald-600 text-white'
-                      }
-                    >
-                      {Math.round(prediction.confidence * 100)}% Confidence
-                    </Badge>
+                    {analysisResult.recognition_confidence != null ? (
+                      <Badge
+                        variant={analysisResult.low_recognition_confidence ? 'outline' : 'default'}
+                        className={
+                          analysisResult.low_recognition_confidence
+                            ? 'border-amber-300 bg-amber-50 text-amber-800'
+                            : 'bg-emerald-600 text-white'
+                        }
+                      >
+                        {Math.round(analysisResult.recognition_confidence * 100)}% AI Confidence
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-800">
+                        User-Selected Food
+                      </Badge>
+                    )}
                   </div>
-                  <CardDescription>
-                    Inference time: {prediction.latency_ms} ms (confidence score is a probability estimate, not guaranteed accuracy)
-                  </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-4">
+                <CardContent className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
                     <div>
                       <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                        Predicted Food
+                        Identified Food
                       </p>
                       <p className="mt-0.5 text-xl font-bold text-slate-900">
-                        {prediction.predicted_food}
+                        {analysisResult.predicted_food}
                       </p>
                     </div>
                     <Button
@@ -395,78 +600,118 @@ export default function FoodScanner() {
                       onClick={() => setShowManualSearch((prev) => !prev)}
                     >
                       <Search className="h-3.5 w-3.5" />
-                      {showManualSearch ? 'Hide Manual Search' : 'Choose Food Manually'}
+                      {showManualSearch ? 'Hide Manual Search' : 'Change Food Manually'}
                     </Button>
                   </div>
 
-                  {prediction.low_confidence ? (
-                    <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                      <p>{prediction.message}</p>
-                    </div>
-                  ) : !prediction.database_match ? (
-                    <div className="flex items-start gap-2.5 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
-                      <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
-                      <p>{prediction.message}</p>
-                    </div>
-                  ) : null}
-
-                  {/* Top-5 Alternative Predictions */}
-                  {prediction.alternatives?.length > 0 ? (
-                    <div className="space-y-2">
+                  {analysisResult.alternatives?.length > 0 ? (
+                    <div className="space-y-1.5">
                       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                         Alternative Predictions
                       </p>
-                      <div className="space-y-2">
-                        {prediction.alternatives.map((alt, idx) => {
-                          const pct = Math.round(alt.confidence * 1000) / 10
-                          return (
-                            <div
-                              key={`${alt.food_name}-${idx}`}
-                              className="flex items-center gap-3 rounded-lg border border-slate-100 bg-white px-3 py-2 text-sm"
-                            >
-                              <span className="w-28 truncate font-medium text-slate-800">
-                                {alt.food_name}
-                              </span>
-                              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
-                                <div
-                                  className="h-full rounded-full bg-emerald-500/80"
-                                  style={{ width: `${Math.min(100, Math.max(pct, 1))}%` }}
-                                />
-                              </div>
-                              <span className="w-12 text-right text-xs font-semibold text-slate-600">
-                                {pct}%
-                              </span>
+                      {analysisResult.alternatives.map((alt, idx) => {
+                        const pct = Math.round(alt.confidence * 1000) / 10
+                        return (
+                          <div
+                            key={`${alt.food_name}-${idx}`}
+                            className="flex items-center gap-3 rounded-lg border border-slate-100 bg-white px-3 py-1.5 text-xs"
+                          >
+                            <span className="w-28 truncate font-medium text-slate-800">
+                              {alt.food_name}
+                            </span>
+                            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-emerald-500/80"
+                                style={{ width: `${Math.min(100, Math.max(pct, 1))}%` }}
+                              />
                             </div>
-                          )
-                        })}
-                      </div>
+                            <span className="w-10 text-right font-semibold text-slate-600">{pct}%</span>
+                          </div>
+                        )
+                      })}
                     </div>
                   ) : null}
                 </CardContent>
               </Card>
 
-              {/* Suggested DB matches when exact name isn't matched */}
-              {!prediction.database_match && prediction.suggested_foods?.length > 0 && !activeFood ? (
-                <Card>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm">Suggested Matches in Food Database</CardTitle>
+              {/* 2. Portion Size Estimation Card */}
+              {portionInfo ? (
+                <Card className={portionInfo.manual_confirmation_required ? 'border-amber-200' : 'border-emerald-200'}>
+                  <CardHeader className="pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <Scale className="h-4 w-4 text-emerald-600" />
+                        Portion Size Estimate
+                      </CardTitle>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Badge
+                          variant="outline"
+                          className={
+                            quantitySource === 'ai_estimated'
+                              ? 'border-sky-200 bg-sky-50 text-sky-800'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          }
+                        >
+                          {quantitySource === 'ai_estimated' ? 'AI Estimated' : 'User Confirmed'}
+                        </Badge>
+                        {portionInfo.portion_confidence != null ? (
+                          <Badge variant="outline">
+                            Calib. Quality {Math.round(portionInfo.portion_confidence * 100)}%
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
+                            Uncertainty: {portionInfo.uncertainty_level}
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
                     <CardDescription>
-                      Select the closest preparation to load verified nutritional estimates.
+                      Method: <span className="font-mono text-xs">{portionInfo.estimation_method}</span>
                     </CardDescription>
                   </CardHeader>
-                  <CardContent className="flex flex-wrap gap-2">
-                    {prediction.suggested_foods.map((item) => (
-                      <Button
-                        key={item.food_id}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => applySelectedFood(item)}
-                      >
-                        {item.food_name} ({item.calories} kcal / {item.default_serving_unit})
-                      </Button>
-                    ))}
+                  <CardContent className="space-y-3">
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-lg bg-slate-50 p-2.5">
+                        <p className="text-[11px] font-medium text-slate-500">Est. Weight</p>
+                        <p className="mt-0.5 text-lg font-bold text-slate-900">
+                          {portionInfo.estimated_grams != null ? `${portionInfo.estimated_grams} g` : 'Manual'}
+                        </p>
+                        {portionInfo.min_grams != null && portionInfo.max_grams != null ? (
+                          <p className="text-[10px] text-slate-500">
+                            {portionInfo.min_grams}–{portionInfo.max_grams} g (±{portionInfo.uncertainty_percent}%)
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="rounded-lg bg-slate-50 p-2.5">
+                        <p className="text-[11px] font-medium text-slate-500">Est. Volume</p>
+                        <p className="mt-0.5 text-lg font-bold text-slate-900">
+                          {portionInfo.estimated_volume_cm3 != null
+                            ? `${Math.round(portionInfo.estimated_volume_cm3)} cm³`
+                            : 'N/A'}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          {portionInfo.detected_area_cm2 != null ? `${portionInfo.detected_area_cm2} cm² area` : 'No area'}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 p-2.5">
+                        <p className="text-[11px] font-medium text-slate-500">Food Density</p>
+                        <p className="mt-0.5 text-lg font-bold text-slate-900">
+                          {portionInfo.density_g_per_cm3 != null ? `${portionInfo.density_g_per_cm3}` : 'N/A'}
+                        </p>
+                        <p className="text-[10px] text-slate-500">g/cm³ approx.</p>
+                      </div>
+                    </div>
+
+                    {portionInfo.notes?.length > 0 ? (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-600 space-y-1">
+                        {portionInfo.notes.map((n, i) => (
+                          <p key={i} className="flex items-start gap-1.5">
+                            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <span>{n}</span>
+                          </p>
+                        ))}
+                      </div>
+                    ) : null}
                   </CardContent>
                 </Card>
               ) : null}
@@ -474,25 +719,50 @@ export default function FoodScanner() {
           ) : (
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Recognition & Nutrition Output</CardTitle>
+                <CardTitle className="text-base">Recognition, Portion &amp; Nutrition Results</CardTitle>
                 <CardDescription>
-                  Upload or capture a food photo and click Analyze Food to see MobileNetV2 predictions and PostgreSQL nutrition data.
+                  Upload or capture a food photo to segment the dish, estimate grams, and calculate calories and macros.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 text-center text-sm text-slate-500">
-                  <Sparkles className="mb-2 h-6 w-6 text-slate-400" />
-                  <p className="font-medium text-slate-700">No prediction run yet</p>
+                <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 text-center text-sm text-slate-500">
+                  <Scale className="mb-2 h-6 w-6 text-slate-400" />
+                  <p className="font-medium text-slate-700">No meal scanned yet</p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Top-5 predictions, confidence percentages, and nutrition values appear here once you analyze an image.
+                    OpenCV region detection, estimated gram weight, uncertainty bounds, and PostgreSQL macros will appear here.
                   </p>
                 </div>
               </CardContent>
             </Card>
           )}
 
-          {/* Active Matched Food Nutrition Card */}
-          {activeFood && calculatedNutrition ? (
+          {/* 3. Suggested DB matches when exact name isn't matched */}
+          {analysisResult && !analysisResult.database_match && analysisResult.suggested_foods?.length > 0 && !activeFood ? (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Suggested Matches in Food Database</CardTitle>
+                <CardDescription>
+                  Select the exact dish preparation to scale nutrition accurately.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-wrap gap-2">
+                {analysisResult.suggested_foods.map((item) => (
+                  <Button
+                    key={item.food_id}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => applyManualFoodSelection(item, portionInfo?.estimated_grams || null)}
+                  >
+                    {item.food_name} ({item.calories} kcal / {item.default_serving_unit})
+                  </Button>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {/* 4. Quantity Adjustment & Nutrition Calculation Card */}
+          {activeFood ? (
             <Card className="border-emerald-200">
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -500,52 +770,80 @@ export default function FoodScanner() {
                     <Database className="h-4 w-4 text-emerald-600" />
                     Nutrition: {activeFood.food_name}
                   </CardTitle>
-                  <Badge variant="outline">{activeFood.category}</Badge>
+                  <Badge variant="outline">
+                    {calculatedNutrition?.quantity_grams || gramsInput || 100} g (
+                    {quantitySource === 'ai_estimated' ? 'AI Estimate' : 'User Confirmed'})
+                  </Badge>
                 </div>
                 <CardDescription>
-                  Approximate estimate from NutriPulse Food Database ({activeFood.preparation_method || activeFood.default_serving_unit}).
+                  Calculated from PostgreSQL per-100g composition ({activeFood.category}).
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-5 gap-2 text-center">
-                  <div className="rounded-lg bg-slate-50 p-2.5">
-                    <p className="text-[11px] font-medium text-slate-500">Calories</p>
-                    <p className="mt-0.5 text-base font-bold text-slate-900">
-                      {Math.round(calculatedNutrition.calories)}
-                    </p>
-                    <p className="text-[10px] text-slate-400">kcal</p>
+                {calculatedNutrition ? (
+                  <div className="grid grid-cols-5 gap-2 text-center">
+                    <div className="rounded-lg bg-slate-50 p-2.5">
+                      <p className="text-[11px] font-medium text-slate-500">Calories</p>
+                      <p className="mt-0.5 text-base font-bold text-slate-900">
+                        {Math.round(calculatedNutrition.calories)}
+                      </p>
+                      <p className="text-[10px] text-slate-400">kcal</p>
+                    </div>
+                    <div className="rounded-lg bg-emerald-50/60 p-2.5">
+                      <p className="text-[11px] font-medium text-slate-500">Protein</p>
+                      <p className="mt-0.5 text-base font-bold text-emerald-700">
+                        {calculatedNutrition.protein}g
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-amber-50/60 p-2.5">
+                      <p className="text-[11px] font-medium text-slate-500">Carbs</p>
+                      <p className="mt-0.5 text-base font-bold text-amber-700">
+                        {calculatedNutrition.carbohydrates}g
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-sky-50/60 p-2.5">
+                      <p className="text-[11px] font-medium text-slate-500">Fat</p>
+                      <p className="mt-0.5 text-base font-bold text-sky-700">
+                        {calculatedNutrition.fat}g
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-purple-50/60 p-2.5">
+                      <p className="text-[11px] font-medium text-slate-500">Fiber</p>
+                      <p className="mt-0.5 text-base font-bold text-purple-700">
+                        {calculatedNutrition.fiber}g
+                      </p>
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-emerald-50/60 p-2.5">
-                    <p className="text-[11px] font-medium text-slate-500">Protein</p>
-                    <p className="mt-0.5 text-base font-bold text-emerald-700">
-                      {calculatedNutrition.protein}g
-                    </p>
-                  </div>
-                  <div className="rounded-lg bg-amber-50/60 p-2.5">
-                    <p className="text-[11px] font-medium text-slate-500">Carbs</p>
-                    <p className="mt-0.5 text-base font-bold text-amber-700">
-                      {calculatedNutrition.carbohydrates}g
-                    </p>
-                  </div>
-                  <div className="rounded-lg bg-sky-50/60 p-2.5">
-                    <p className="text-[11px] font-medium text-slate-500">Fat</p>
-                    <p className="mt-0.5 text-base font-bold text-sky-700">
-                      {calculatedNutrition.fat}g
-                    </p>
-                  </div>
-                  <div className="rounded-lg bg-purple-50/60 p-2.5">
-                    <p className="text-[11px] font-medium text-slate-500">Fiber</p>
-                    <p className="mt-0.5 text-base font-bold text-purple-700">
-                      {calculatedNutrition.fiber}g
-                    </p>
-                  </div>
-                </div>
+                ) : null}
 
-                {/* Portion & Meal Logging */}
+                {/* Small / Medium / Large Presets */}
+                {portionPresets.length > 0 ? (
+                  <div>
+                    <p className="mb-1.5 text-xs font-medium text-slate-600">
+                      Quick Portion Presets (updates nutrition automatically):
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {portionPresets.map((preset) => (
+                        <Button
+                          key={preset.label}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isCalculating}
+                          onClick={() => handleRecalculatePortion(preset.grams, 'preset')}
+                        >
+                          {preset.label} ({preset.grams} g)
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Custom Grams Correction & Meal Logging */}
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <Label htmlFor="scan-grams" className="text-xs">
-                      Quantity (grams)
+                      Custom Portion (g)
                     </Label>
                     <div className="mt-1 flex gap-1.5">
                       <Input
@@ -561,9 +859,9 @@ export default function FoodScanner() {
                         variant="outline"
                         size="sm"
                         disabled={isCalculating}
-                        onClick={() => handleRecalculateGrams(gramsInput)}
+                        onClick={() => handleRecalculatePortion(gramsInput, 'user_confirmed')}
                       >
-                        {isCalculating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Calc'}
+                        {isCalculating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Update'}
                       </Button>
                     </div>
                   </div>
@@ -587,7 +885,12 @@ export default function FoodScanner() {
                   </div>
 
                   <div className="flex items-end">
-                    <Button type="button" className="w-full" onClick={handleAddToDiary}>
+                    <Button
+                      type="button"
+                      className="w-full"
+                      disabled={!calculatedNutrition}
+                      onClick={handleAddToDiary}
+                    >
                       <Plus className="h-4 w-4" />
                       Add to Diary
                     </Button>
@@ -597,18 +900,28 @@ export default function FoodScanner() {
             </Card>
           ) : null}
 
-          {/* Manual Food Database Correction Search */}
-          {showManualSearch ? (
-            <Card>
-              <CardHeader className="pb-2">
+          {/* Manual Food Database Lookup / Override */}
+          <Card>
+            <CardHeader className="pb-2">
+              <div className="flex items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2 text-sm">
                   <Search className="h-4 w-4 text-emerald-600" />
-                  Manual Food Database Lookup
+                  Manual Food Selection &amp; Portion Analysis
                 </CardTitle>
-                <CardDescription>
-                  Search our 139+ food database if the AI prediction is incorrect or unavailable.
-                </CardDescription>
-              </CardHeader>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowManualSearch((v) => !v)}
+                >
+                  {showManualSearch ? 'Collapse' : 'Expand'}
+                </Button>
+              </div>
+              <CardDescription>
+                Search the 139+ food database to override AI recognition or run OpenCV portion estimation for a specific dish.
+              </CardDescription>
+            </CardHeader>
+            {showManualSearch ? (
               <CardContent className="space-y-3">
                 <div className="flex gap-2">
                   <Input
@@ -617,7 +930,7 @@ export default function FoodScanner() {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleManualSearch(manualQuery)
                     }}
-                    placeholder="Search food (e.g. Idli, Dosa, Grilled Chicken)..."
+                    placeholder="Search food (e.g. Idli, White Rice, Dosa, Grilled Chicken)..."
                   />
                   <Button
                     type="button"
@@ -630,38 +943,53 @@ export default function FoodScanner() {
                 </div>
 
                 {manualResults.length > 0 ? (
-                  <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
                     {manualResults.map((item) => (
-                      <button
+                      <div
                         key={item.food_id}
-                        type="button"
-                        onClick={() => {
-                          applySelectedFood(item)
-                          setShowManualSearch(false)
-                          toast.success(`Selected ${item.food_name} from food database.`)
-                        }}
-                        className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-left text-sm transition-colors hover:border-emerald-300 hover:bg-emerald-50/50"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm"
                       >
                         <div>
                           <p className="font-medium text-slate-900">{item.food_name}</p>
                           <p className="text-xs text-slate-500">
-                            {item.category} · {item.default_serving_unit}
+                            {item.category} · {item.default_serving_unit} ({Math.round(item.calories)} kcal)
                           </p>
                         </div>
-                        <span className="text-xs font-semibold text-emerald-700">
-                          {Math.round(item.calories)} kcal
-                        </span>
-                      </button>
+                        <div className="flex gap-1.5">
+                          {selectedFile ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={isAnalyzing}
+                              onClick={() => runPortionAnalysis(item)}
+                            >
+                              Estimate Portion
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              applyManualFoodSelection(item)
+                              setShowManualSearch(false)
+                              toast.success(`Selected ${item.food_name}. Adjust grams below.`)
+                            }}
+                          >
+                            Select
+                          </Button>
+                        </div>
+                      </div>
                     ))}
                   </div>
                 ) : manualQuery && !manualSearching ? (
                   <p className="text-xs text-slate-500">
-                    Click Search to look up matching entries in the food database.
+                    Click Search to query matching entries from PostgreSQL.
                   </p>
                 ) : null}
               </CardContent>
-            </Card>
-          ) : null}
+            ) : null}
+          </Card>
         </div>
       </div>
     </div>

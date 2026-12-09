@@ -246,3 +246,91 @@ class ScannerStatusResponse(BaseModel):
     supported_class_count: int
     confidence_threshold: float
     status_message: str
+
+
+class PortionEstimateSchema(BaseModel):
+    food_name: str
+    supported_food_type: bool
+    canonical_group: str | None = None
+    estimated_grams: float | None = None
+    min_grams: float | None = None
+    max_grams: float | None = None
+    uncertainty_percent: int | None = None
+    estimation_method: str
+    segmentation_detected: bool
+    region_count: int = Field(..., ge=0)
+    detected_area_ratio: float = Field(..., ge=0.0, le=1.0)
+    detected_area_cm2: float | None = None
+    estimated_volume_cm3: float | None = None
+    density_g_per_cm3: float | None = None
+    reference_object: str
+    reference_calibrated: bool
+    depth_provided: bool
+    portion_confidence: float | None = None
+    uncertainty_level: str
+    manual_confirmation_required: bool
+    is_ai_estimate: bool = True
+    quantity_source: str
+    overlay_image_base64: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class PortionPresetOption(BaseModel):
+    label: str
+    grams: float
+
+
+class ScannerAnalyzePortionResponse(BaseModel):
+    success: bool
+    predicted_food: str
+    recognition_confidence: float | None = None
+    recognition_source: str
+    low_recognition_confidence: bool = False
+    alternatives: list[ScannerPredictionItem] = Field(default_factory=list)
+    database_match: bool
+    matched_food: FoodItemResponse | None = None
+    suggested_foods: list[FoodItemResponse] = Field(default_factory=list)
+    portion: PortionEstimateSchema
+    portion_presets: list[PortionPresetOption] = Field(default_factory=list)
+    estimated_nutrition: FoodCalculateResponse | None = None
+    manual_confirmation_required: bool
+    latency_ms: float = 0.0
+    message: str
+
+
+class RecalculatePortionRequest(BaseModel):
+    food_id: int = Field(..., ge=1, description="PostgreSQL food ID")
+    quantity_grams: float = Field(..., gt=0, le=5000, description="Confirmed portion weight in grams")
+    quantity_source: Literal["user_confirmed", "preset"] = Field(
+        default="user_confirmed",
+        description="Distinguishes user-confirmed quantities from preset choices",
+    )
+
+
+class RecalculatePortionResponse(BaseModel):
+    food_id: int
+    food_name: str
+    category: str
+    quantity_grams: float
+    quantity_source: str
+    user_confirmed: bool
+    is_estimate: bool = True
+    calories: float
+    protein: float
+    carbohydrates: float
+    fat: float
+    fiber: float
+    default_serving_size: float
+    default_serving_unit: str
+    note: str
+
+
+class ScannerPortionStatusResponse(BaseModel):
+    available: bool
+    segmentation_backend: str
+    supported_methods: list[str]
+    supported_food_types: list[str]
+    reference_objects: list[dict]
+    depth_supported: bool
+    classifier_loaded: bool
+    limitations_note: str

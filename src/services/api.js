@@ -172,4 +172,33 @@ export const api = {
       },
     })
   },
+
+  getPortionStatus: () => http.get('/api/scanner/portion-status'),
+
+  analyzeFoodPortion: (file, options = {}, onUploadProgress) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    if (options.reference_object) formData.append('reference_object', options.reference_object)
+    if (options.reference_known_cm) {
+      formData.append('reference_known_cm', String(options.reference_known_cm))
+    }
+    if (options.estimated_depth_cm) {
+      formData.append('estimated_depth_cm', String(options.estimated_depth_cm))
+    }
+    if (options.confirmed_food_id) {
+      formData.append('confirmed_food_id', String(options.confirmed_food_id))
+    }
+    if (options.confirmed_food_name) {
+      formData.append('confirmed_food_name', options.confirmed_food_name)
+    }
+    return http.post('/api/scanner/analyze-portion', formData, {
+      onUploadProgress: (progressEvent) => {
+        if (!onUploadProgress || !progressEvent.total) return
+        const pct = Math.min(100, Math.round((progressEvent.loaded * 100) / progressEvent.total))
+        onUploadProgress(pct)
+      },
+    })
+  },
+
+  recalculatePortion: (payload) => http.post('/api/scanner/recalculate-portion', payload),
 }
