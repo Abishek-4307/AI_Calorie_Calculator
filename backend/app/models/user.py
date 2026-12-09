@@ -42,3 +42,14 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    calorie_preference: Mapped["CaloriePreference | None"] = relationship(
+        "CaloriePreference",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    calorie_history: Mapped[list["CalorieHistory"]] = relationship(
+        "CalorieHistory",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )

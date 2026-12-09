@@ -112,7 +112,13 @@ export const api = {
 
   getDailyNutrition: () => http.get('/api/nutrition/daily'),
 
+  getCalorieSummary: () => http.get('/api/calorie/summary'),
+
   calculateCalories: (payload) => http.post('/api/calorie/calculate', payload),
+
+  updateCaloriePreferences: (payload) => http.put('/api/calorie/preferences', payload),
+
+  getCalorieHistory: (limit = 8) => http.get('/api/calorie/history', { params: { limit } }),
 
   uploadScannerImage: (file) => {
     const formData = new FormData()
