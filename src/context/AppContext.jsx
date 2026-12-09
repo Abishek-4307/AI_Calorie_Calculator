@@ -6,6 +6,7 @@ import {
   WEIGHT_HISTORY_DATA,
 } from '@/data/dashboardData'
 import { SAMPLE_FOODS } from '@/data/sampleFoods'
+import { useAuth } from '@/context/AuthContext'
 import { api } from '@/services/api'
 
 const AppContext = createContext(null)
@@ -40,6 +41,8 @@ function mapDiaryEntry(entry) {
 }
 
 export function AppProvider({ children }) {
+  const { isAuthenticated, user } = useAuth()
+
   const [profile, setProfile] = useState(INITIAL_USER_PROFILE)
   const [targets, setTargets] = useState(INITIAL_TARGETS)
   const [meals, setMeals] = useState(INITIAL_MEAL_LOG)
@@ -56,6 +59,13 @@ export function AppProvider({ children }) {
   })
 
   const refreshFromApi = useCallback(async () => {
+    if (!isAuthenticated) {
+      setProfile(INITIAL_USER_PROFILE)
+      setMeals(emptyMealMap())
+      setWeightHistory([])
+      return
+    }
+
     try {
       const [foodsRes, diaryRes, weightRes] = await Promise.all([
         api.getFoods(),
@@ -76,7 +86,7 @@ export function AppProvider({ children }) {
         setMeals(grouped)
       }
 
-      if (weightRes?.records?.length) {
+      if (weightRes?.records) {
         const mappedWeights = weightRes.records.map((rec, idx) => ({
           record_id: rec.record_id,
           week: `Log ${idx + 1}`,
@@ -88,20 +98,17 @@ export function AppProvider({ children }) {
           caloriesAvg: diaryRes?.total_calories ? Math.round(diaryRes.total_calories) : 2100,
         }))
         setWeightHistory(mappedWeights)
-        const latest = mappedWeights[mappedWeights.length - 1]
-        if (latest) {
-          setProfile((prev) => ({ ...prev, currentWeight: latest.weight }))
-        }
       }
     } catch {
-      // Keep fallback state if backend or database is unavailable
+      // Keep fallback state if backend is unreachable
     }
 
     try {
-      const profileRes = await api.getProfile()
+      const profileRes = await api.getMyProfile()
       setProfile((prev) => ({
         ...prev,
         fullName: profileRes.name,
+        email: user?.email || prev.email,
         age: profileRes.age,
         gender: profileRes.gender,
         height: profileRes.height,
@@ -111,9 +118,13 @@ export function AppProvider({ children }) {
         fitnessGoal: profileRes.fitness_goal,
       }))
     } catch {
-      // New user may not have created a profile yet
+      setProfile((prev) => ({
+        ...prev,
+        fullName: user?.full_name || prev.fullName,
+        email: user?.email || prev.email,
+      }))
     }
-  }, [])
+  }, [isAuthenticated, user?.email, user?.full_name])
 
   useEffect(() => {
     refreshFromApi()
@@ -146,103 +157,60 @@ export function AppProvider({ children }) {
     const targetMeal = MEAL_SECTIONS.includes(mealName) ? mealName : 'Breakfast'
     const qtyMultiplier = Number(foodItem.quantityMultiplier) || 1
 
-    try {
-      let foodId = foodItem.food_id
-      if (!foodId) {
-        const createdFood = await api.createFood({
-          food_name: foodItem.name,
-          category: foodItem.category || 'Custom',
-          serving_size: foodItem.quantity || foodItem.serving || '1 serving',
-          calories: Number(foodItem.calories) || 0,
-          protein: Number(foodItem.protein) || 0,
-          carbohydrates: Number(foodItem.carbs) || 0,
-          fat: Number(foodItem.fat) || 0,
-          fiber: Number(foodItem.fiber) || 0,
-        })
-        foodId = createdFood.food_id
-        setFoodsCatalog((prev) => [...prev, createdFood])
-      }
-
-      const savedEntry = await api.addDiaryEntry({
-        food_id: foodId,
-        meal_type: targetMeal,
-        quantity: qtyMultiplier,
+    let foodId = foodItem.food_id
+    if (!foodId) {
+      const createdFood = await api.createFood({
+        food_name: foodItem.name,
+        category: foodItem.category || 'Custom',
+        serving_size: foodItem.quantity || foodItem.serving || '1 serving',
+        calories: Number(foodItem.calories) || 0,
+        protein: Number(foodItem.protein) || 0,
+        carbohydrates: Number(foodItem.carbs) || 0,
+        fat: Number(foodItem.fat) || 0,
+        fiber: Number(foodItem.fiber) || 0,
       })
-
-      const mapped = mapDiaryEntry(savedEntry)
-      setMeals((prev) => ({
-        ...prev,
-        [targetMeal]: [...prev[targetMeal], mapped],
-      }))
-      return mapped
-    } catch (err) {
-      // If food name already existed when creating custom food, fall back gracefully or surface error
-      if (err.status) {
-        throw err
-      }
-      const fallbackEntry = {
-        id: `log-${Date.now()}`,
-        name: foodItem.name,
-        quantity: foodItem.quantity || foodItem.serving || '1 serving',
-        quantityValue: qtyMultiplier,
-        calories: Math.round((Number(foodItem.calories) || 0) * qtyMultiplier),
-        protein: Math.round((Number(foodItem.protein) || 0) * qtyMultiplier),
-        carbs: Math.round((Number(foodItem.carbs) || 0) * qtyMultiplier),
-        fat: Math.round((Number(foodItem.fat) || 0) * qtyMultiplier),
-      }
-      setMeals((prev) => ({
-        ...prev,
-        [targetMeal]: [...prev[targetMeal], fallbackEntry],
-      }))
-      return fallbackEntry
+      foodId = createdFood.food_id
+      setFoodsCatalog((prev) => [...prev, createdFood])
     }
+
+    const savedEntry = await api.addDiaryEntry({
+      food_id: foodId,
+      meal_type: targetMeal,
+      quantity: qtyMultiplier,
+    })
+
+    const mapped = mapDiaryEntry(savedEntry)
+    setMeals((prev) => ({
+      ...prev,
+      [targetMeal]: [...prev[targetMeal], mapped],
+    }))
+    return mapped
   }
 
   const updateFoodInMeal = async (mealName, foodId, updatedFields) => {
     const nextMeal = updatedFields.meal_type || mealName
     const nextQty = Number(updatedFields.quantityValue ?? updatedFields.quantity) || 1
 
-    if (typeof foodId === 'number') {
-      const updated = await api.updateDiaryEntry(foodId, {
-        meal_type: nextMeal,
-        quantity: nextQty,
-      })
-      const mapped = mapDiaryEntry(updated)
-      setMeals((prev) => {
-        const withoutOld = {
-          ...prev,
-          [mealName]: prev[mealName].filter((item) => item.id !== foodId),
-        }
-        return {
-          ...withoutOld,
-          [nextMeal]: [...withoutOld[nextMeal], mapped],
-        }
-      })
-      return mapped
-    }
-
-    setMeals((prev) => ({
-      ...prev,
-      [mealName]: prev[mealName].map((item) =>
-        item.id === foodId
-          ? {
-              ...item,
-              ...updatedFields,
-              calories: Math.round(Number(updatedFields.calories ?? item.calories) || 0),
-              protein: Math.round(Number(updatedFields.protein ?? item.protein) || 0),
-              carbs: Math.round(Number(updatedFields.carbs ?? item.carbs) || 0),
-              fat: Math.round(Number(updatedFields.fat ?? item.fat) || 0),
-            }
-          : item
-      ),
-    }))
-    return null
+    const updated = await api.updateDiaryEntry(foodId, {
+      meal_type: nextMeal,
+      quantity: nextQty,
+    })
+    const mapped = mapDiaryEntry(updated)
+    setMeals((prev) => {
+      const withoutOld = {
+        ...prev,
+        [mealName]: prev[mealName].filter((item) => item.id !== foodId),
+      }
+      return {
+        ...withoutOld,
+        [nextMeal]: [...withoutOld[nextMeal], mapped],
+      }
+    })
+    return mapped
   }
 
   const removeFoodFromMeal = async (mealName, foodId) => {
-    if (typeof foodId === 'number') {
-      await api.deleteDiaryEntry(foodId)
-    }
+    await api.deleteDiaryEntry(foodId)
     setMeals((prev) => ({
       ...prev,
       [mealName]: prev[mealName].filter((item) => item.id !== foodId),
@@ -253,37 +221,22 @@ export function AppProvider({ children }) {
     const numeric = Number(weightValue)
     if (!numeric || numeric <= 0) return
 
-    try {
-      const saved = await api.addWeightRecord(numeric)
-      const labelDate = new Date(saved.recorded_at).toLocaleDateString('en-US', {
-        month: 'short',
-        day: '2-digit',
-      })
-      setProfile((prev) => ({ ...prev, currentWeight: saved.weight }))
-      setWeightHistory((prev) => [
-        ...prev,
-        {
-          record_id: saved.record_id,
-          week: `Log ${prev.length + 1}`,
-          date: labelDate,
-          weight: saved.weight,
-          caloriesAvg: totals.calories || 2100,
-        },
-      ])
-    } catch (err) {
-      if (err.status) throw err
-      setProfile((prev) => ({ ...prev, currentWeight: numeric }))
-      const todayLabel = new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
-      setWeightHistory((prev) => [
-        ...prev,
-        {
-          week: `Log ${prev.length + 1}`,
-          date: todayLabel,
-          weight: numeric,
-          caloriesAvg: totals.calories || 2100,
-        },
-      ])
-    }
+    const saved = await api.addWeightRecord(numeric)
+    const labelDate = new Date(saved.recorded_at).toLocaleDateString('en-US', {
+      month: 'short',
+      day: '2-digit',
+    })
+    setProfile((prev) => ({ ...prev, currentWeight: saved.weight }))
+    setWeightHistory((prev) => [
+      ...prev,
+      {
+        record_id: saved.record_id,
+        week: `Log ${prev.length + 1}`,
+        date: labelDate,
+        weight: saved.weight,
+        caloriesAvg: totals.calories || 2100,
+      },
+    ])
   }
 
   const value = {

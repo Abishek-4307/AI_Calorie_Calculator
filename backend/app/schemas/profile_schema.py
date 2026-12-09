@@ -1,5 +1,6 @@
 """Pydantic schemas for user profile creation, retrieval, and updates."""
 
+from datetime import datetime
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -19,6 +20,8 @@ FitnessGoal = Literal[
 
 
 class ProfileInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=2, max_length=100, description="Optional user display name")
     age: int = Field(..., ge=12, le=100, description="User age in years")
     gender: Literal["Male", "Female", "Other"] = Field(..., description="Gender selection")
@@ -52,6 +55,8 @@ class ProfileReadSchema(BaseModel):
     target_weight: float
     activity_level: str
     fitness_goal: str
+    is_completed: bool
+    updated_at: datetime
 
 
 class ProfileResponse(BaseModel):

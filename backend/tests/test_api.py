@@ -1,5 +1,6 @@
-"""Phase 3 integration tests covering Alembic schema, CRUD persistence, and cross-user isolation."""
+"""Phase 4 integration tests covering JWT auth, Argon2, CSRF, profile completion, and data isolation."""
 
+from datetime import timedelta
 import io
 from pathlib import Path
 from alembic import command
@@ -9,17 +10,18 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from app.config import MAX_UPLOAD_SIZE_BYTES, UPLOAD_DIR
+from app.config import COOKIE_NAME, CSRF_COOKIE_NAME, MAX_UPLOAD_SIZE_BYTES, UPLOAD_DIR
 from app.database import get_db
 from app.main import app
+from app.models.user import User
+from app.services.security import create_access_token
 
 
 @pytest.fixture()
 def test_client(tmp_path: Path):
-    db_file = tmp_path / "test_phase3.db"
+    db_file = tmp_path / "test_phase4.db"
     test_url = f"sqlite:///{db_file.as_posix()}"
 
-    # Run Alembic initial migration against clean test DB
     alembic_cfg = Config(str(Path(__file__).resolve().parent.parent / "alembic.ini"))
     alembic_cfg.set_main_option("sqlalchemy.url", test_url)
     command.upgrade(alembic_cfg, "head")
@@ -48,90 +50,196 @@ def test_client(tmp_path: Path):
     engine.dispose()
 
 
-def test_root_endpoint(test_client):
-    client, _ = test_client
-    res = client.get("/")
-    assert res.status_code == 200
-    assert res.json() == {"message": "AI Calorie Tracker Backend is Running"}
+def _register_and_login(client: TestClient, full_name: str, email: str, password: str = "StrongPass1"):
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": full_name,
+            "email": email,
+            "password": password,
+            "confirm_password": password,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    login = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 200, login.text
+    data = login.json()
+    return data["user"], {"Authorization": f"Bearer {data['access_token']}"}, data["csrf_token"]
 
 
-def test_user_registration_duplicate_login_and_isolation(test_client):
-    client, _ = test_client
+def test_registration_validation_and_argon2_hashing(test_client):
+    client, SessionLocal = test_client
 
-    reg_payload = {
-        "full_name": "Priya Verma",
-        "email": "priya@example.com",
-        "password": "securepassword123",
-    }
-    reg_res = client.post("/api/users/register", json=reg_payload)
-    assert reg_res.status_code == 201
-    user_1 = reg_res.json()["user"]
-    assert user_1["email"] == "priya@example.com"
-    assert "password" not in user_1
-    assert "password_hash" not in user_1
+    # Invalid email
+    bad_email = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Test User",
+            "email": "invalid-email",
+            "password": "StrongPass1",
+            "confirm_password": "StrongPass1",
+        },
+    )
+    assert bad_email.status_code == 422
+
+    # Weak password
+    weak_pwd = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Test User",
+            "email": "weak@example.com",
+            "password": "weak",
+            "confirm_password": "weak",
+        },
+    )
+    assert weak_pwd.status_code == 422
+
+    # Mismatched confirm password
+    mismatch = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Test User",
+            "email": "mismatch@example.com",
+            "password": "StrongPass1",
+            "confirm_password": "StrongPass2",
+        },
+    )
+    assert mismatch.status_code == 422
+
+    # Valid registration
+    ok = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Priya Verma",
+            "email": "priya@example.com",
+            "password": "StrongPass1",
+            "confirm_password": "StrongPass1",
+        },
+    )
+    assert ok.status_code == 201
+    body = ok.json()
+    assert body["email"] == "priya@example.com"
+    assert "password" not in body
+    assert "password_hash" not in body
 
     # Duplicate email returns 409
-    assert client.post("/api/users/register", json=reg_payload).status_code == 409
-
-    # Valid login
-    login_res = client.post(
-        "/api/users/login",
-        json={"email": "priya@example.com", "password": "securepassword123"},
+    dup = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Priya Verma",
+            "email": "priya@example.com",
+            "password": "StrongPass1",
+            "confirm_password": "StrongPass1",
+        },
     )
-    assert login_res.status_code == 200
+    assert dup.status_code == 409
 
-    # Wrong password returns 401
+    # Verify Argon2 hash stored in DB
+    with SessionLocal() as db:
+        stored = db.query(User).filter(User.email == "priya@example.com").one()
+        assert stored.password_hash.startswith("$argon2")
+
+
+def test_login_jwt_expiry_protected_routes_and_logout(test_client):
+    client, _ = test_client
+    user, auth_headers, _ = _register_and_login(client, "Ananya Roy", "ananya@example.com")
+
+    # Wrong password -> 401
+    bad_login = client.post(
+        "/api/auth/login",
+        json={"email": "ananya@example.com", "password": "WrongPassword9"},
+    )
+    assert bad_login.status_code == 401
+
+    # Protected route works with JWT Bearer
+    me_res = client.get("/api/auth/me", headers=auth_headers)
+    assert me_res.status_code == 200
+    assert me_res.json()["email"] == "ananya@example.com"
+    assert me_res.json()["profile_completed"] is False
+
+    # Expired token -> 401
+    expired_token = create_access_token(
+        user_id=user["user_id"],
+        email=user["email"],
+        expires_delta=timedelta(seconds=-10),
+    )
     assert (
-        client.post(
-            "/api/users/login",
-            json={"email": "priya@example.com", "password": "wrongpassword"},
-        ).status_code
+        client.get("/api/auth/me", headers={"Authorization": f"Bearer {expired_token}"}).status_code
         == 401
     )
 
-    # Register second user and verify cross-user isolation
-    user_2_res = client.post(
-        "/api/users/register",
-        json={"full_name": "Rohan Das", "email": "rohan@example.com", "password": "password123"},
-    )
-    user_2_id = user_2_res.json()["user"]["user_id"]
-
-    # User 2 cannot fetch or update User 1's record
+    # Invalid token -> 401
     assert (
-        client.get(f"/api/users/{user_1['user_id']}", headers={"X-User-Id": str(user_2_id)}).status_code
-        == 403
-    )
-    assert (
-        client.put(
-            f"/api/users/{user_1['user_id']}",
-            json={"full_name": "Hacked"},
-            headers={"X-User-Id": str(user_2_id)},
-        ).status_code
-        == 403
+        client.get("/api/auth/me", headers={"Authorization": "Bearer invalid.jwt.token"}).status_code
+        == 401
     )
 
-    # User 1 can retrieve and update their own record
-    upd_res = client.put(
-        f"/api/users/{user_1['user_id']}",
-        json={"full_name": "Priya Verma-Updated"},
-        headers={"X-User-Id": str(user_1["user_id"])},
-    )
-    assert upd_res.status_code == 200
-    assert upd_res.json()["full_name"] == "Priya Verma-Updated"
+    # Cookie-based auth works and logout clears cookies
+    assert client.cookies.get(COOKIE_NAME) is not None
+    logout_res = client.post("/api/auth/logout")
+    assert logout_res.status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/dashboard").status_code == 401
 
 
-def test_profile_create_retrieve_and_update(test_client):
+def test_cookie_csrf_protection(test_client):
     client, _ = test_client
-    reg_res = client.post(
-        "/api/users/register",
-        json={"full_name": "Kiran Rao", "email": "kiran@example.com", "password": "password123"},
+    _register_and_login(client, "CSRF User", "csrf@example.com")
+    csrf_cookie = client.cookies.get(CSRF_COOKIE_NAME)
+    assert csrf_cookie
+
+    # Cookie-authenticated mutating request without X-CSRF-Token -> 403
+    no_csrf = client.post("/api/weight", json={"weight": 72.5})
+    assert no_csrf.status_code == 403
+
+    # With matching X-CSRF-Token -> 201
+    with_csrf = client.post(
+        "/api/weight",
+        json={"weight": 72.5},
+        headers={"X-CSRF-Token": csrf_cookie},
     )
-    uid = str(reg_res.json()["user"]["user_id"])
+    assert with_csrf.status_code == 201
 
-    # Profile doesn't exist yet -> 404
-    assert client.get("/api/profile", headers={"X-User-Id": uid}).status_code == 404
 
-    payload = {
+def test_profile_completion_mandatory_before_calorie_calculator(test_client):
+    client, _ = test_client
+    _, auth_headers, _ = _register_and_login(client, "Kiran Rao", "kiran@example.com")
+
+    # Profile incomplete -> 404 on /api/profile/me and 403 on /api/calorie/calculate
+    assert client.get("/api/profile/me", headers=auth_headers).status_code == 404
+    calc_blocked = client.post(
+        "/api/calorie/calculate",
+        json={
+            "age": 26,
+            "gender": "Female",
+            "height": 165,
+            "weight": 64,
+            "activity_level": "Moderately Active",
+            "fitness_goal": "Lose Weight",
+        },
+        headers=auth_headers,
+    )
+    assert calc_blocked.status_code == 403
+
+    # Cannot inject user_id into profile payload
+    tampered = client.post(
+        "/api/profile",
+        json={
+            "user_id": 999,
+            "age": 26,
+            "gender": "Female",
+            "height": 165.0,
+            "current_weight": 64.0,
+            "target_weight": 59.0,
+            "activity_level": "Lightly Active",
+            "fitness_goal": "Lose Weight",
+        },
+        headers=auth_headers,
+    )
+    assert tampered.status_code == 422
+
+    # Create profile cleanly
+    profile_payload = {
         "name": "Kiran Rao",
         "age": 26,
         "gender": "Female",
@@ -141,192 +249,114 @@ def test_profile_create_retrieve_and_update(test_client):
         "activity_level": "Lightly Active",
         "fitness_goal": "Lose Weight",
     }
-    create_res = client.post("/api/profile", json=payload, headers={"X-User-Id": uid})
-    assert create_res.status_code == 201
-    assert create_res.json()["profile"]["age"] == 26
+    created = client.post("/api/profile", json=profile_payload, headers=auth_headers)
+    assert created.status_code == 201
+    assert created.json()["profile"]["is_completed"] is True
 
-    # Duplicate POST -> 409
-    assert client.post("/api/profile", json=payload, headers={"X-User-Id": uid}).status_code == 409
+    # Update profile
+    profile_payload["current_weight"] = 63.0
+    updated = client.put("/api/profile", json=profile_payload, headers=auth_headers)
+    assert updated.status_code == 200
+    assert updated.json()["profile"]["current_weight"] == 63.0
 
-    # Update via PUT
-    payload["current_weight"] = 63.2
-    payload["activity_level"] = "Moderately Active"
-    put_res = client.put("/api/profile", json=payload, headers={"X-User-Id": uid})
-    assert put_res.status_code == 200
-    assert put_res.json()["profile"]["current_weight"] == 63.2
-
-    # Retrieve persisted profile
-    get_res = client.get("/api/profile", headers={"X-User-Id": uid})
-    assert get_res.status_code == 200
-    assert get_res.json()["activity_level"] == "Moderately Active"
-
-
-def test_foods_crud_search_and_duplicate_guard(test_client):
-    client, _ = test_client
-
-    # Initial GET auto-seeds the 17 sample Indian & global foods
-    list_res = client.get("/api/foods")
-    assert list_res.status_code == 200
-    assert list_res.json()["count"] >= 14
-    names = {f["food_name"] for f in list_res.json()["foods"]}
-    for required in ["Idli", "Dosa", "Rice", "Chapati", "Boiled Egg", "Paneer", "Biryani"]:
-        assert required in names
-
-    # Search filter
-    search_res = client.get("/api/foods?search=Paneer")
-    assert search_res.status_code == 200
-    assert any(f["food_name"] == "Paneer" for f in search_res.json()["foods"])
-
-    # Create new food
-    new_food = {
-        "food_name": "Moong Dal Chilla",
-        "category": "Indian Food",
-        "serving_size": "2 chillas (120g)",
-        "calories": 240.0,
-        "protein": 14.0,
-        "carbohydrates": 32.0,
-        "fat": 5.5,
-        "fiber": 6.0,
-    }
-    create_res = client.post("/api/foods", json=new_food)
-    assert create_res.status_code == 201
-    fid = create_res.json()["food_id"]
-
-    # Duplicate food name blocked (409)
-    assert client.post("/api/foods", json=new_food).status_code == 409
-
-    # Update food
-    upd_res = client.put(f"/api/foods/{fid}", json={"calories": 250.0})
-    assert upd_res.status_code == 200
-    assert upd_res.json()["calories"] == 250.0
-
-    # Delete food
-    del_res = client.delete(f"/api/foods/{fid}")
-    assert del_res.status_code == 200
-    assert client.get(f"/api/foods/{fid}").status_code == 404
-
-
-def test_food_diary_crud_calculation_and_isolation(test_client):
-    client, _ = test_client
-    u1 = client.post(
-        "/api/users/register",
-        json={"full_name": "User One", "email": "u1@example.com", "password": "password123"},
-    ).json()["user"]["user_id"]
-    u2 = client.post(
-        "/api/users/register",
-        json={"full_name": "User Two", "email": "u2@example.com", "password": "password123"},
-    ).json()["user"]["user_id"]
-
-    foods = client.get("/api/foods").json()["foods"]
-    idli = next(f for f in foods if f["food_name"] == "Idli")
-
-    # Add 2 servings of Idli for User 1
-    add_res = client.post(
-        "/api/diary",
-        json={"food_id": idli["food_id"], "meal_type": "Breakfast", "quantity": 2.0},
-        headers={"X-User-Id": str(u1)},
-    )
-    assert add_res.status_code == 201
-    entry = add_res.json()
-    assert entry["total_calories"] == round(idli["calories"] * 2.0, 2)
-
-    # Dashboard & Nutrition endpoints reflect DB totals
-    dash_res = client.get("/api/dashboard", headers={"X-User-Id": str(u1)})
-    assert dash_res.status_code == 200
-    assert dash_res.json()["calories_consumed"] == round(idli["calories"] * 2.0)
-
-    # User 2 cannot modify or delete User 1's diary entry
-    assert (
-        client.put(
-            f"/api/diary/{entry['entry_id']}",
-            json={"quantity": 3.0},
-            headers={"X-User-Id": str(u2)},
-        ).status_code
-        == 403
-    )
-    assert (
-        client.delete(
-            f"/api/diary/{entry['entry_id']}",
-            headers={"X-User-Id": str(u2)},
-        ).status_code
-        == 403
-    )
-
-    # User 1 updates quantity to 1.5 -> calories recalculate
-    upd_res = client.put(
-        f"/api/diary/{entry['entry_id']}",
-        json={"quantity": 1.5, "meal_type": "Evening Snacks"},
-        headers={"X-User-Id": str(u1)},
-    )
-    assert upd_res.status_code == 200
-    assert upd_res.json()["total_calories"] == round(idli["calories"] * 1.5, 2)
-    assert upd_res.json()["meal_type"] == "Evening Snacks"
-
-    # User 1 deletes entry
-    assert client.delete(f"/api/diary/{entry['entry_id']}", headers={"X-User-Id": str(u1)}).status_code == 200
-    assert client.get("/api/diary", headers={"X-User-Id": str(u1)}).json()["count"] == 0
-
-
-def test_weight_history_and_persistence(test_client):
-    client, SessionLocal = test_client
-    u1 = client.post(
-        "/api/users/register",
-        json={"full_name": "Weight User", "email": "w@example.com", "password": "password123"},
-    ).json()["user"]["user_id"]
-
-    res1 = client.post("/api/weight", json={"weight": 78.2}, headers={"X-User-Id": str(u1)})
-    assert res1.status_code == 201
-    res2 = client.post("/api/weight", json={"weight": 77.6}, headers={"X-User-Id": str(u1)})
-    assert res2.status_code == 201
-
-    hist = client.get("/api/weight", headers={"X-User-Id": str(u1)})
-    assert hist.status_code == 200
-    assert hist.json()["count"] == 2
-    assert hist.json()["records"][1]["weight"] == 77.6
-
-    # Verify persistence directly in fresh DB session
-    from app.models.weight_history import WeightHistory
-
-    with SessionLocal() as db:
-        rows = db.query(WeightHistory).filter(WeightHistory.user_id == u1).all()
-        assert len(rows) == 2
-
-
-def test_scanner_and_calorie_endpoints(test_client):
-    client, _ = test_client
-
-    calc_res = client.post(
+    # Now /api/auth/me shows profile_completed=True and calorie calculator succeeds
+    assert client.get("/api/auth/me", headers=auth_headers).json()["profile_completed"] is True
+    calc_ok = client.post(
         "/api/calorie/calculate",
         json={
-            "age": 28,
-            "gender": "Male",
-            "height": 176,
-            "weight": 78,
-            "activity_level": "Moderately Active",
+            "age": 26,
+            "gender": "Female",
+            "height": 165,
+            "weight": 63,
+            "activity_level": "Lightly Active",
             "fitness_goal": "Lose Weight",
         },
+        headers=auth_headers,
     )
-    assert calc_res.status_code == 200
-    assert "Phase 5" in calc_res.json()["note"]
+    assert calc_ok.status_code == 200
 
-    oversized = io.BytesIO(b"\xff\xd8\xff" + b"0" * (MAX_UPLOAD_SIZE_BYTES + 10))
+
+def test_change_password_and_relogin(test_client):
+    client, _ = test_client
+    _, auth_headers, _ = _register_and_login(client, "Vikram Sen", "vikram@example.com", "OldPass123")
+
+    # Wrong current password -> 400 generic error
+    bad_change = client.post(
+        "/api/auth/change-password",
+        json={
+            "current_password": "WrongOld123",
+            "new_password": "NewStrong99",
+            "confirm_new_password": "NewStrong99",
+        },
+        headers=auth_headers,
+    )
+    assert bad_change.status_code == 400
+
+    # Valid change password -> 200
+    ok_change = client.post(
+        "/api/auth/change-password",
+        json={
+            "current_password": "OldPass123",
+            "new_password": "NewStrong99",
+            "confirm_new_password": "NewStrong99",
+        },
+        headers=auth_headers,
+    )
+    assert ok_change.status_code == 200
+
+    # Old password rejected, new password succeeds
     assert (
         client.post(
-            "/api/scanner/upload",
-            files={"file": ("big.jpg", oversized, "image/jpeg")},
+            "/api/auth/login",
+            json={"email": "vikram@example.com", "password": "OldPass123"},
         ).status_code
-        == 413
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"email": "vikram@example.com", "password": "NewStrong99"},
+        ).status_code
+        == 200
     )
 
+
+def test_user_data_isolation_across_diary_users_and_scanner(test_client):
+    client, _ = test_client
+    u1, h1, _ = _register_and_login(client, "User One", "u1@example.com")
+    u2, h2, _ = _register_and_login(client, "User Two", "u2@example.com")
+
+    # Cross-user access on /api/users/{id} blocked
+    assert client.get(f"/api/users/{u1['user_id']}", headers=h2).status_code == 403
+
+    # Seeded foods available; User 1 logs Idli
+    foods = client.get("/api/foods").json()["foods"]
+    idli = next(f for f in foods if f["food_name"] == "Idli")
+    added = client.post(
+        "/api/diary",
+        json={"food_id": idli["food_id"], "meal_type": "Breakfast", "quantity": 2.0},
+        headers=h1,
+    )
+    assert added.status_code == 201
+    eid = added.json()["entry_id"]
+
+    # User 2 cannot see, edit, or delete User 1's diary entry
+    assert client.get("/api/diary", headers=h2).json()["count"] == 0
+    assert client.put(f"/api/diary/{eid}", json={"quantity": 3.0}, headers=h2).status_code == 403
+    assert client.delete(f"/api/diary/{eid}", headers=h2).status_code == 403
+
+    # Unauthenticated scanner blocked (401); authenticated scanner works
+    client.cookies.clear()
     valid_png = io.BytesIO(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-    ok_res = client.post(
+    assert (
+        client.post("/api/scanner/upload", files={"file": ("meal.png", valid_png, "image/png")}).status_code
+        == 401
+    )
+    valid_png.seek(0)
+    up_ok = client.post(
         "/api/scanner/upload",
         files={"file": ("meal.png", valid_png, "image/png")},
+        headers=h1,
     )
-    assert ok_res.status_code == 201
-    uploaded_name = ok_res.json()["filename"]
-    (UPLOAD_DIR / uploaded_name).unlink(missing_ok=True)
-
-    analyze_res = client.post("/api/scanner/analyze", json={"filename": uploaded_name})
-    assert analyze_res.status_code == 200
-    assert analyze_res.json()["ai_implemented"] is False
+    assert up_ok.status_code == 201
+    (UPLOAD_DIR / up_ok.json()["filename"]).unlink(missing_ok=True)

@@ -1,4 +1,4 @@
-"""FastAPI application entry point for AI Calorie Tracker Backend (Phase 3 PostgreSQL)."""
+"""FastAPI application entry point for AI Calorie Tracker Backend (Phase 4 JWT Auth & PostgreSQL)."""
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from app.config import APP_NAME, CORS_ORIGINS
 from app.database import check_db_connection
-from app.routes import calorie, dashboard, diary, food, nutrition, profile, scanner, user, weight
+from app.routes import auth, calorie, dashboard, diary, food, nutrition, profile, scanner, user, weight
 
 
 class RootResponse(BaseModel):
@@ -23,10 +23,10 @@ class HealthResponse(BaseModel):
 app = FastAPI(
     title=APP_NAME,
     description=(
-        "Phase 3 REST API for NutriPulse — AI-Powered Calorie Deficit, "
-        "Maintenance, and Nutrition Tracker with PostgreSQL & SQLAlchemy ORM."
+        "Phase 4 REST API for NutriPulse — AI-Powered Calorie Deficit, "
+        "Maintenance, and Nutrition Tracker with JWT Authentication & PostgreSQL."
     ),
-    version="0.3.0",
+    version="0.4.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -75,6 +75,7 @@ def health_check():
     )
 
 
+app.include_router(auth.router)
 app.include_router(user.router)
 app.include_router(profile.router)
 app.include_router(dashboard.router)

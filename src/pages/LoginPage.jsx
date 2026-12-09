@@ -1,18 +1,20 @@
 import React, { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, Leaf, Loader2, Lock, Mail } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useApp } from '@/context/AppContext'
-import { api } from '@/services/api'
+import { useAuth } from '@/context/AuthContext'
 import { toast } from 'sonner'
 
 export default function LoginPage() {
   const navigate = useNavigate()
-  const { setProfile, refreshFromApi } = useApp()
-  const [email, setEmail] = useState('')
+  const location = useLocation()
+  const { login } = useAuth()
+
+  const prefilledEmail = location.state?.email || ''
+  const [email, setEmail] = useState(prefilledEmail)
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(true)
   const [errors, setErrors] = useState({})
@@ -22,11 +24,11 @@ export default function LoginPage() {
     e.preventDefault()
     const nextErrors = {}
 
-    if (!email.trim() || !email.includes('@')) {
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       nextErrors.email = 'Please enter a valid email address.'
     }
-    if (!password || password.length < 6) {
-      nextErrors.password = 'Password must be at least 6 characters.'
+    if (!password) {
+      nextErrors.password = 'Password is required.'
     }
 
     setErrors(nextErrors)
@@ -34,19 +36,19 @@ export default function LoginPage() {
 
     setIsSubmitting(true)
     try {
-      const response = await api.loginUser({
+      const response = await login({
         email: email.trim(),
         password,
       })
-      api.setActiveUserId(response.user.user_id)
-      setProfile((prev) => ({
-        ...prev,
-        fullName: response.user.full_name,
-        email: response.user.email,
-      }))
-      await refreshFromApi()
       toast.success(response.message || 'Welcome back!')
-      navigate('/dashboard')
+
+      if (!response.user?.profile_completed) {
+        toast.info('Please complete your profile to unlock all features.')
+        navigate('/profile', { state: { requireCompletion: true }, replace: true })
+      } else {
+        const destination = location.state?.from || '/dashboard'
+        navigate(destination, { replace: true })
+      }
     } catch (err) {
       toast.error(err.message || 'Login failed. Please check your credentials.')
     } finally {
@@ -98,7 +100,7 @@ export default function LoginPage() {
                   <button
                     type="button"
                     onClick={() =>
-                      toast.info('Password reset will be enabled with backend authentication.')
+                      toast.info('Contact support or change your password once signed in under Settings.')
                     }
                     className="text-xs font-medium text-emerald-600 hover:text-emerald-700 cursor-pointer"
                   >
@@ -151,7 +153,7 @@ export default function LoginPage() {
               <span className="font-medium text-slate-700">password123</span>
             </p>
 
-            <div className="mt-6 text-center text-sm text-slate-500">
+            <div className="mt-5 text-center text-sm text-slate-500">
               Don&apos;t have an account?{' '}
               <Link
                 to="/register"
@@ -166,4 +168,3 @@ export default function LoginPage() {
     </div>
   )
 }
-

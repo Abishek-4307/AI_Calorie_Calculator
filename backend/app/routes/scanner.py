@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from uuid import uuid4
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from app.config import (
     ALLOWED_IMAGE_EXTENSIONS,
     ALLOWED_IMAGE_MIME_TYPES,
@@ -10,11 +10,13 @@ from app.config import (
     MAX_UPLOAD_SIZE_MB,
     UPLOAD_DIR,
 )
+from app.models.user import User
 from app.schemas.food_schema import (
     ScannerAnalyzeRequest,
     ScannerAnalyzeResponse,
     ScannerUploadResponse,
 )
+from app.services.auth_context import get_current_user
 
 router = APIRouter(prefix="/api/scanner", tags=["Food Scanner"])
 
@@ -24,9 +26,12 @@ router = APIRouter(prefix="/api/scanner", tags=["Food Scanner"])
     response_model=ScannerUploadResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload a meal image",
-    description="Accepts JPG, JPEG, or PNG image uploads, validates file type and size, and temporarily saves them to the uploads directory.",
+    description="Accepts JPG, JPEG, or PNG image uploads for authenticated users, validates file type and size, and temporarily saves them to the uploads directory.",
 )
-async def upload_food_image(file: UploadFile = File(..., description="JPG, JPEG, or PNG meal image")):
+async def upload_food_image(
+    file: UploadFile = File(..., description="JPG, JPEG, or PNG meal image"),
+    _current_user: User = Depends(get_current_user),
+):
     if not file.filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -80,7 +85,10 @@ async def upload_food_image(file: UploadFile = File(..., description="JPG, JPEG,
     summary="Food image analysis placeholder (Phase 8)",
     description="Returns a Phase 2 placeholder explaining that AI food recognition will be implemented in Phase 8.",
 )
-def analyze_food_image(payload: ScannerAnalyzeRequest | None = None):
+def analyze_food_image(
+    payload: ScannerAnalyzeRequest | None = None,
+    _current_user: User = Depends(get_current_user),
+):
     return ScannerAnalyzeResponse(
         status="pending_phase_8",
         phase="Phase 8",

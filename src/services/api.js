@@ -1,179 +1,124 @@
+import axios from 'axios'
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
-const USER_ID_STORAGE_KEY = 'nutripulse_user_id'
 
-export function getActiveUserId() {
-  try {
-    return localStorage.getItem(USER_ID_STORAGE_KEY)
-  } catch {
-    return null
+function getCookieValue(name) {
+  if (typeof document === 'undefined') return null
+  const prefix = `${name}=`
+  const parts = document.cookie.split(';').map((c) => c.trim())
+  for (const part of parts) {
+    if (part.startsWith(prefix)) {
+      return decodeURIComponent(part.slice(prefix.length))
+    }
   }
+  return null
 }
 
-export function setActiveUserId(userId) {
-  try {
-    if (userId) {
-      localStorage.setItem(USER_ID_STORAGE_KEY, String(userId))
-    } else {
-      localStorage.removeItem(USER_ID_STORAGE_KEY)
-    }
-  } catch {
-    // Ignore storage unavailability
+function extractErrorMessage(error) {
+  if (!error.response) {
+    return 'Unable to reach backend server. Ensure FastAPI is running on port 8000.'
   }
+  const data = error.response.data
+  if (typeof data?.detail === 'string') {
+    return data.detail
+  }
+  if (Array.isArray(data?.detail) && data.detail.length > 0) {
+    return data.detail.map((item) => item.msg || 'Validation error').join(', ')
+  }
+  if (data?.message) {
+    return data.message
+  }
+  return `Request failed with status ${error.response.status}`
 }
 
-async function parseErrorMessage(response) {
-  try {
-    const data = await response.json()
-    if (typeof data?.detail === 'string') {
-      return data.detail
+const http = axios.create({
+  baseURL: API_BASE_URL,
+  withCredentials: true,
+})
+
+http.interceptors.request.use((config) => {
+  const method = (config.method || 'get').toLowerCase()
+  if (['post', 'put', 'patch', 'delete'].includes(method)) {
+    const csrfToken = getCookieValue('csrf_token')
+    if (csrfToken) {
+      config.headers['X-CSRF-Token'] = csrfToken
     }
-    if (Array.isArray(data?.detail) && data.detail.length > 0) {
-      return data.detail.map((err) => err.msg || 'Validation error').join(', ')
-    }
-    if (data?.message) {
-      return data.message
-    }
-  } catch {
-    // Non-JSON response fallback
   }
-  return `Request failed with status ${response.status}`
-}
+  return config
+})
 
-async function request(path, options = {}) {
-  const isFormData = options.body instanceof FormData
-  const userId = getActiveUserId()
-  const headers = {
-    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-    ...(userId ? { 'X-User-Id': userId } : {}),
-    ...(options.headers || {}),
+http.interceptors.response.use(
+  (response) => response.data,
+  (error) => {
+    const normalized = new Error(extractErrorMessage(error))
+    normalized.status = error.response?.status
+    return Promise.reject(normalized)
   }
-
-  let response
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
-      headers,
-    })
-  } catch {
-    throw new Error('Unable to reach backend server. Ensure FastAPI is running on port 8000.')
-  }
-
-  if (!response.ok) {
-    const message = await parseErrorMessage(response)
-    const error = new Error(message)
-    error.status = response.status
-    throw error
-  }
-
-  return response.json()
-}
+)
 
 export const api = {
   baseUrl: API_BASE_URL,
-  getActiveUserId,
-  setActiveUserId,
 
-  checkHealth: () => request('/api/health'),
+  checkHealth: () => http.get('/api/health'),
 
-  registerUser: (payload) =>
-    request('/api/users/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  registerUser: (payload) => http.post('/api/auth/register', payload),
 
-  loginUser: (payload) =>
-    request('/api/users/login', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  loginUser: (payload) => http.post('/api/auth/login', payload),
 
-  getProfile: () => request('/api/profile'),
+  getMe: () => http.get('/api/auth/me'),
 
-  saveProfile: (payload) =>
-    request('/api/profile', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
+  logoutUser: () => http.post('/api/auth/logout'),
 
-  getDashboard: () => request('/api/dashboard'),
+  changePassword: (payload) => http.post('/api/auth/change-password', payload),
+
+  getMyProfile: () => http.get('/api/profile/me'),
+
+  createProfile: (payload) => http.post('/api/profile', payload),
+
+  saveProfile: (payload) => http.put('/api/profile', payload),
+
+  getDashboard: () => http.get('/api/dashboard'),
 
   getFoods: ({ search = '', category = '' } = {}) => {
-    const params = new URLSearchParams()
-    if (search.trim()) params.set('search', search.trim())
-    if (category && category !== 'All') params.set('category', category)
-    const query = params.toString()
-    return request(`/api/foods${query ? `?${query}` : ''}`)
+    const params = {}
+    if (search.trim()) params.search = search.trim()
+    if (category && category !== 'All') params.category = category
+    return http.get('/api/foods', { params })
   },
 
-  getFoodById: (foodId) => request(`/api/foods/${encodeURIComponent(foodId)}`),
+  getFoodById: (foodId) => http.get(`/api/foods/${encodeURIComponent(foodId)}`),
 
-  createFood: (payload) =>
-    request('/api/foods', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  createFood: (payload) => http.post('/api/foods', payload),
 
-  updateFood: (foodId, payload) =>
-    request(`/api/foods/${encodeURIComponent(foodId)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
+  updateFood: (foodId, payload) => http.put(`/api/foods/${encodeURIComponent(foodId)}`, payload),
 
-  deleteFood: (foodId) =>
-    request(`/api/foods/${encodeURIComponent(foodId)}`, {
-      method: 'DELETE',
-    }),
+  deleteFood: (foodId) => http.delete(`/api/foods/${encodeURIComponent(foodId)}`),
 
   getDiary: (entryDate = '') => {
-    const query = entryDate ? `?entry_date=${encodeURIComponent(entryDate)}` : ''
-    return request(`/api/diary${query}`)
+    const params = entryDate ? { entry_date: entryDate } : {}
+    return http.get('/api/diary', { params })
   },
 
-  addDiaryEntry: (payload) =>
-    request('/api/diary', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  addDiaryEntry: (payload) => http.post('/api/diary', payload),
 
   updateDiaryEntry: (entryId, payload) =>
-    request(`/api/diary/${encodeURIComponent(entryId)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
+    http.put(`/api/diary/${encodeURIComponent(entryId)}`, payload),
 
-  deleteDiaryEntry: (entryId) =>
-    request(`/api/diary/${encodeURIComponent(entryId)}`, {
-      method: 'DELETE',
-    }),
+  deleteDiaryEntry: (entryId) => http.delete(`/api/diary/${encodeURIComponent(entryId)}`),
 
-  getWeightHistory: () => request('/api/weight'),
+  getWeightHistory: () => http.get('/api/weight'),
 
-  addWeightRecord: (weight) =>
-    request('/api/weight', {
-      method: 'POST',
-      body: JSON.stringify({ weight }),
-    }),
+  addWeightRecord: (weight) => http.post('/api/weight', { weight }),
 
-  getDailyNutrition: () => request('/api/nutrition/daily'),
+  getDailyNutrition: () => http.get('/api/nutrition/daily'),
 
-  calculateCalories: (payload) =>
-    request('/api/calorie/calculate', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  calculateCalories: (payload) => http.post('/api/calorie/calculate', payload),
 
   uploadScannerImage: (file) => {
     const formData = new FormData()
     formData.append('file', file)
-    return request('/api/scanner/upload', {
-      method: 'POST',
-      body: formData,
-    })
+    return http.post('/api/scanner/upload', formData)
   },
 
-  analyzeScannerImage: (filename) =>
-    request('/api/scanner/analyze', {
-      method: 'POST',
-      body: JSON.stringify({ filename }),
-    }),
+  analyzeScannerImage: (filename) => http.post('/api/scanner/analyze', { filename }),
 }

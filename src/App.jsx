@@ -1,8 +1,14 @@
 import React from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { Toaster } from 'sonner'
+import { AuthProvider } from '@/context/AuthContext'
 import { AppProvider } from '@/context/AppContext'
 import { DashboardLayout } from '@/layouts/DashboardLayout'
+import {
+  ProfileRequiredRoute,
+  ProtectedRoute,
+  PublicOnlyRoute,
+} from '@/components/ProtectedRoute'
 
 import LandingPage from '@/pages/LandingPage'
 import LoginPage from '@/pages/LoginPage'
@@ -20,30 +26,40 @@ import Settings from '@/pages/Settings'
 
 export default function App() {
   return (
-    <AppProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<LandingPage />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+    <AuthProvider>
+      <AppProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<LandingPage />} />
 
-          <Route element={<DashboardLayout />}>
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/profile" element={<Profile />} />
-            <Route path="/calorie-calculator" element={<CalorieCalculator />} />
-            <Route path="/nutrition-calculator" element={<NutritionCalculator />} />
-            <Route path="/food-scanner" element={<FoodScanner />} />
-            <Route path="/food-database" element={<FoodDatabase />} />
-            <Route path="/food-diary" element={<FoodDiary />} />
-            <Route path="/progress-tracker" element={<ProgressTracker />} />
-            <Route path="/reports" element={<Reports />} />
-            <Route path="/settings" element={<Settings />} />
-          </Route>
+            <Route element={<PublicOnlyRoute />}>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+            </Route>
 
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-        <Toaster position="top-right" richColors closeButton />
-      </BrowserRouter>
-    </AppProvider>
+            <Route element={<ProtectedRoute />}>
+              <Route element={<DashboardLayout />}>
+                <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/profile" element={<Profile />} />
+                <Route path="/nutrition-calculator" element={<NutritionCalculator />} />
+                <Route path="/food-scanner" element={<FoodScanner />} />
+                <Route path="/food-database" element={<FoodDatabase />} />
+                <Route path="/food-diary" element={<FoodDiary />} />
+                <Route path="/progress-tracker" element={<ProgressTracker />} />
+                <Route path="/reports" element={<Reports />} />
+                <Route path="/settings" element={<Settings />} />
+
+                <Route element={<ProfileRequiredRoute />}>
+                  <Route path="/calorie-calculator" element={<CalorieCalculator />} />
+                </Route>
+              </Route>
+            </Route>
+
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+          <Toaster position="top-right" richColors closeButton />
+        </BrowserRouter>
+      </AppProvider>
+    </AuthProvider>
   )
 }

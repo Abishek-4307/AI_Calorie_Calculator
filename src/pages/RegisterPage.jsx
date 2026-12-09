@@ -5,13 +5,12 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useApp } from '@/context/AppContext'
-import { api } from '@/services/api'
+import { useAuth } from '@/context/AuthContext'
 import { toast } from 'sonner'
 
 export default function RegisterPage() {
   const navigate = useNavigate()
-  const { setProfile, refreshFromApi } = useApp()
+  const { register } = useAuth()
 
   const [form, setForm] = useState({
     fullName: '',
@@ -22,18 +21,27 @@ export default function RegisterPage() {
   const [errors, setErrors] = useState({})
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  const validatePassword = (pwd) => {
+    if (pwd.length < 8) return 'Password must be at least 8 characters long.'
+    if (!/[A-Z]/.test(pwd)) return 'Include at least one uppercase letter.'
+    if (!/[a-z]/.test(pwd)) return 'Include at least one lowercase letter.'
+    if (!/\d/.test(pwd)) return 'Include at least one number.'
+    return null
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     const nextErrors = {}
 
-    if (!form.fullName.trim()) {
-      nextErrors.fullName = 'Full name is required.'
+    if (form.fullName.trim().length < 2) {
+      nextErrors.fullName = 'Full name must be at least 2 characters.'
     }
-    if (!form.email.trim() || !form.email.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       nextErrors.email = 'Please enter a valid email address.'
     }
-    if (!form.password || form.password.length < 6) {
-      nextErrors.password = 'Password must be at least 6 characters.'
+    const pwdError = validatePassword(form.password)
+    if (pwdError) {
+      nextErrors.password = pwdError
     }
     if (form.password !== form.confirmPassword) {
       nextErrors.confirmPassword = 'Passwords do not match.'
@@ -44,20 +52,14 @@ export default function RegisterPage() {
 
     setIsSubmitting(true)
     try {
-      const response = await api.registerUser({
+      const response = await register({
         full_name: form.fullName.trim(),
         email: form.email.trim(),
         password: form.password,
+        confirm_password: form.confirmPassword,
       })
-      api.setActiveUserId(response.user.user_id)
-      setProfile((prev) => ({
-        ...prev,
-        fullName: response.user.full_name,
-        email: response.user.email,
-      }))
-      await refreshFromApi()
-      toast.success(response.message || 'Account created! Welcome to NutriPulse.')
-      navigate('/dashboard')
+      toast.success(response.message || 'Account created! Please sign in to complete your profile.')
+      navigate('/login', { state: { email: response.email }, replace: true })
     } catch (err) {
       toast.error(err.message || 'Unable to register account.')
     } finally {
@@ -93,7 +95,7 @@ export default function RegisterPage() {
                   <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <Input
                     id="reg-name"
-                    placeholder="Aarav Sharma"
+                    placeholder="Priya Verma"
                     value={form.fullName}
                     onChange={(e) => setForm({ ...form, fullName: e.target.value })}
                     className="pl-10"
@@ -125,7 +127,7 @@ export default function RegisterPage() {
                   <Input
                     id="reg-password"
                     type="password"
-                    placeholder="At least 6 characters"
+                    placeholder="8+ chars, upper, lower & number"
                     value={form.password}
                     onChange={(e) => setForm({ ...form, password: e.target.value })}
                     className="pl-10"
@@ -179,4 +181,3 @@ export default function RegisterPage() {
     </div>
   )
 }
-

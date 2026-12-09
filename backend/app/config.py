@@ -50,6 +50,19 @@ if not _raw_database_url:
     )
 DATABASE_URL = _normalize_database_url(_raw_database_url)
 
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+if not JWT_SECRET_KEY:
+    raise RuntimeError(
+        "JWT_SECRET_KEY is not configured. Set a strong secret in backend/.env."
+    )
+JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+
+COOKIE_NAME = os.getenv("COOKIE_NAME", "access_token")
+CSRF_COOKIE_NAME = os.getenv("CSRF_COOKIE_NAME", "csrf_token")
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").strip().lower() == "true"
+COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax").strip().lower()
+
 _upload_dir_raw = os.getenv("UPLOAD_DIR", "uploads")
 UPLOAD_DIR = (
     Path(_upload_dir_raw)

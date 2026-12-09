@@ -7,12 +7,14 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.food import Food
+from app.models.user import User
 from app.schemas.food_schema import (
     FoodCreateRequest,
     FoodItemResponse,
     FoodListResponse,
     FoodUpdateRequest,
 )
+from app.services.auth_context import get_current_user
 from app.services.seed import seed_foods
 
 router = APIRouter(prefix="/api/foods", tags=["Food Database"])
@@ -78,7 +80,11 @@ def get_food_by_id(food_id: int, db: Session = Depends(get_db)):
     summary="Add a new food item",
     description="Inserts a new food record into PostgreSQL while preventing duplicate food names.",
 )
-def create_food(payload: FoodCreateRequest, db: Session = Depends(get_db)):
+def create_food(
+    payload: FoodCreateRequest,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     duplicate = db.scalar(
         select(Food).where(func.lower(Food.food_name) == payload.food_name.lower())
     )
@@ -110,7 +116,12 @@ def create_food(payload: FoodCreateRequest, db: Session = Depends(get_db)):
     summary="Update a food item",
     description="Updates nutritional or serving attributes of an existing food record in PostgreSQL.",
 )
-def update_food(food_id: int, payload: FoodUpdateRequest, db: Session = Depends(get_db)):
+def update_food(
+    food_id: int,
+    payload: FoodUpdateRequest,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     food = db.scalar(select(Food).where(Food.food_id == food_id))
     if not food:
         raise HTTPException(
@@ -146,7 +157,11 @@ def update_food(food_id: int, payload: FoodUpdateRequest, db: Session = Depends(
     summary="Delete a food item",
     description="Deletes a food item from PostgreSQL if it is not referenced by existing food diary entries.",
 )
-def delete_food(food_id: int, db: Session = Depends(get_db)):
+def delete_food(
+    food_id: int,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     food = db.scalar(select(Food).where(Food.food_id == food_id))
     if not food:
         raise HTTPException(

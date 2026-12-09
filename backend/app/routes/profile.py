@@ -1,4 +1,4 @@
-"""Profile API endpoints backed by PostgreSQL user_profiles table."""
+"""Profile API endpoints backed by PostgreSQL user_profiles table and protected by JWT."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -25,17 +25,19 @@ def _to_read_schema(profile: UserProfile, user: User) -> ProfileReadSchema:
         target_weight=profile.target_weight,
         activity_level=profile.activity_level,
         fitness_goal=profile.fitness_goal,
+        is_completed=profile.is_completed,
+        updated_at=profile.updated_at,
     )
 
 
 @router.get(
-    "",
+    "/me",
     response_model=ProfileReadSchema,
     status_code=status.HTTP_200_OK,
-    summary="Get user profile",
-    description="Retrieve the authenticated user's profile from PostgreSQL.",
+    summary="Get authenticated user's profile",
+    description="Retrieve the authenticated user's profile from PostgreSQL using JWT identity.",
 )
-def get_profile(
+def get_my_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -45,7 +47,7 @@ def get_profile(
     if not profile:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Profile has not been created yet for this user.",
+            detail="Profile is incomplete. Please complete your profile first.",
         )
     return _to_read_schema(profile, current_user)
 
@@ -54,8 +56,8 @@ def get_profile(
     "",
     response_model=ProfileResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Create user profile",
-    description="Create a profile in PostgreSQL linked to the authenticated user.",
+    summary="Create authenticated user's profile",
+    description="Creates the authenticated user's profile in PostgreSQL. Uses JWT user_id only.",
 )
 def create_profile(
     payload: ProfileInputSchema,
@@ -83,6 +85,7 @@ def create_profile(
         target_weight=payload.target_weight,
         activity_level=payload.activity_level,
         fitness_goal=payload.fitness_goal,
+        is_completed=True,
     )
     db.add(profile)
     db.commit()
@@ -90,7 +93,7 @@ def create_profile(
     db.refresh(current_user)
 
     return ProfileResponse(
-        message="Profile created successfully.",
+        message="Profile completed and saved successfully.",
         profile=_to_read_schema(profile, current_user),
     )
 
@@ -99,8 +102,8 @@ def create_profile(
     "",
     response_model=ProfileResponse,
     status_code=status.HTTP_200_OK,
-    summary="Create or update user profile",
-    description="Upserts the authenticated user's profile record in PostgreSQL.",
+    summary="Update authenticated user's profile",
+    description="Creates or updates the authenticated user's profile in PostgreSQL using JWT user_id only.",
 )
 def update_profile(
     payload: ProfileInputSchema,
@@ -123,6 +126,7 @@ def update_profile(
             target_weight=payload.target_weight,
             activity_level=payload.activity_level,
             fitness_goal=payload.fitness_goal,
+            is_completed=True,
         )
         db.add(profile)
     else:
@@ -133,6 +137,7 @@ def update_profile(
         profile.target_weight = payload.target_weight
         profile.activity_level = payload.activity_level
         profile.fitness_goal = payload.fitness_goal
+        profile.is_completed = True
 
     db.commit()
     db.refresh(profile)

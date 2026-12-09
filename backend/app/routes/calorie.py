@@ -1,7 +1,14 @@
-"""Calorie calculation preview API endpoint (Phase 5 will implement the final engine)."""
+"""Calorie calculation preview API endpoint (protected by JWT + mandatory profile completion)."""
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.profile import UserProfile
+from app.models.user import User
 from app.schemas.food_schema import CalorieCalculateRequest, CalorieCalculateResponse
+from app.services.auth_context import get_current_user
 
 router = APIRouter(prefix="/api/calorie", tags=["Calorie Calculator"])
 
@@ -19,9 +26,22 @@ CALORIE_SAMPLE_PRESETS: dict[str, dict] = {
     response_model=CalorieCalculateResponse,
     status_code=status.HTTP_200_OK,
     summary="Preview calorie calculation results",
-    description="Accepts user biometrics and goals, returning sample placeholder calculation results. Final calorie engine will be implemented in Phase 5.",
+    description="Requires authenticated user with a completed profile. Final calorie engine will be implemented in Phase 5.",
 )
-def calculate_calories(payload: CalorieCalculateRequest):
+def calculate_calories(
+    payload: CalorieCalculateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = db.scalar(
+        select(UserProfile).where(UserProfile.user_id == current_user.user_id)
+    )
+    if not profile or not profile.is_completed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Profile completion is required before accessing the calorie calculator.",
+        )
+
     preset = CALORIE_SAMPLE_PRESETS.get(
         payload.activity_level,
         CALORIE_SAMPLE_PRESETS["Moderately Active"],

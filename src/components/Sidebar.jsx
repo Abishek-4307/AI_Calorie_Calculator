@@ -1,5 +1,5 @@
 import React from 'react'
-import { NavLink, Link } from 'react-router-dom'
+import { NavLink, Link, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
   User,
@@ -16,6 +16,8 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useAuth } from '@/context/AuthContext'
+import { toast } from 'sonner'
 
 const NAV_ITEMS = [
   { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
@@ -31,6 +33,16 @@ const NAV_ITEMS = [
 ]
 
 export function Sidebar({ isOpen, onClose }) {
+  const navigate = useNavigate()
+  const { logout } = useAuth()
+
+  const handleLogout = async () => {
+    await logout()
+    onClose?.()
+    toast.success('Signed out successfully.')
+    navigate('/login', { replace: true })
+  }
+
   return (
     <>
       {isOpen && (
@@ -112,16 +124,16 @@ export function Sidebar({ isOpen, onClose }) {
         </nav>
 
         <div className="border-t border-slate-100 p-3">
-          <Link
-            to="/login"
-            className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-slate-600 transition-colors hover:bg-red-50 hover:text-red-700 cursor-pointer"
           >
             <LogOut className="h-4 w-4 text-slate-400" />
             Sign Out
-          </Link>
+          </button>
         </div>
       </aside>
     </>
   )
 }
-

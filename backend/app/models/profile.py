@@ -1,6 +1,7 @@
 """UserProfile ORM model."""
 
-from sqlalchemy import CheckConstraint, Float, ForeignKey, Integer, String
+from datetime import datetime
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -30,6 +31,17 @@ class UserProfile(Base):
     target_weight: Mapped[float] = mapped_column(Float, nullable=False)
     activity_level: Mapped[str] = mapped_column(String(40), nullable=False)
     fitness_goal: Mapped[str] = mapped_column(String(40), nullable=False)
+    is_completed: Mapped[bool] = mapped_column(
+        Boolean,
+        server_default=text("true"),
+        default=True,
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
 
     user: Mapped["User"] = relationship("User", back_populates="profile")
-
