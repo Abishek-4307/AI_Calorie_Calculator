@@ -56,12 +56,25 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def check_db_connection() -> tuple[bool, str]:
-    """Check whether the database responds to a lightweight SELECT 1 query."""
+    """Check database connection and inspect PostgreSQL schema visibility."""
     try:
         with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
+            result = connection.execute(text("""
+                SELECT
+                    current_database(),
+                    current_user,
+                    current_schema(),
+                    current_schemas(true),
+                    to_regclass('users'),
+                    to_regclass('public.users'),
+                    to_regclass('foods'),
+                    to_regclass('public.foods')
+            """))
+            details = result.fetchone()
+
+        logger.warning("DATABASE DIAGNOSTICS: %s", details)
         return True, "connected"
+
     except SQLAlchemyError as exc:
         logger.warning("Database health check failed: %s", exc)
         return False, str(exc)
-
