@@ -1,11 +1,12 @@
 """Alembic migration environment configured from backend/.env and SQLAlchemy Base metadata."""
 
+import os
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from app.config import DATABASE_URL
+from app.config import DATABASE_URL, IS_PRODUCTION
 from app.database import Base
 import app.models  # noqa: F401 - register all ORM models on Base.metadata
 
@@ -38,10 +39,16 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
+    url = config.get_main_option("sqlalchemy.url") or ""
+    connect_args = {}
+    if not url.startswith("sqlite") and (IS_PRODUCTION or "supabase" in url.lower()) and "sslmode=" not in url.lower():
+        connect_args["sslmode"] = os.getenv("DB_SSLMODE", "require")
+
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
 
     with connectable.connect() as connection:

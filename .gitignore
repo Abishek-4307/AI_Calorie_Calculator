@@ -11,14 +11,33 @@ node_modules
 dist
 dist-ssr
 *.local
+
+# Environment & Secrets
 .env
 backend/.env
-backend/.venv
-backend/uploads/*
-!backend/uploads/.gitkeep
+
+# Python Virtual Environments & Bytecode
+.venv/
+backend/.venv/
 __pycache__/
+*.pyc
 *.py[cod]
 .pytest_cache/
+
+# Database Backups & Temporary DB Files
+render_backup.dump
+render_restore.list
+*.dump
+*.sql
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+
+# Temporary Uploaded Images
+backend/uploads/*
+!backend/uploads/.gitkeep
 
 # Editor directories and files
 .vscode/*

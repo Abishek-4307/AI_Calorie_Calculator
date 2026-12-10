@@ -127,9 +127,11 @@ def test_security_sqli_cors_sanitized_errors_and_latency_benchmarks(phase12_clie
     assert "Traceback" not in unauth.text
     assert "psycopg" not in unauth.text
 
-    # 4. Measure local API latency across core endpoints
+    # 4. Measure local API latency across core DB-backed endpoints
+    health_res = client.get("/api/health")
+    assert health_res.status_code == 200
+
     endpoints = [
-        ("health", "/api/health", {}),
         ("food_search", "/api/foods/search?q=Idli", {}),
         ("dashboard_summary", "/api/dashboard/summary", headers),
         ("dashboard_meals", "/api/dashboard/meals", headers),

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: nutripulse-fastapi-backend
+    name: calorie-tracker-backend-m1vj
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
@@ -13,23 +13,14 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.4
       - key: DATABASE_URL
-        fromDatabase:
-          name: calorie-tracker-db
-          property: connectionString
+        sync: false # Set externally to Supabase Session Pooler URL in Render Dashboard
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: FRONTEND_URL
-        sync: false
+        value: https://ai-calorie-calculator-pink.vercel.app
       - key: CORS_ORIGINS
-        sync: false
+        value: https://ai-calorie-calculator-pink.vercel.app
       - key: COOKIE_SECURE
         value: "true"
       - key: COOKIE_SAMESITE
         value: none
-
-databases:
-  - name: calorie-tracker-db
-    databaseName: calorie_tracker_db
-    user: nutripulse_user
-    plan: free
-
