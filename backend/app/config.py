@@ -12,8 +12,8 @@ load_dotenv(BASE_DIR / ".env")
 def normalize_database_url(raw_url: str) -> str:
     """
     Normalize DATABASE_URL for SQLAlchemy + psycopg[binary]:
-    - Converts Render's `postgres://` or `postgresql://` scheme to `postgresql+psycopg://`.
-    - Safely percent-encodes unencoded special characters (e.g. '@') in DB password.
+    - Converts legacy `postgres://` or `postgresql://` schemes to `postgresql+psycopg://`.
+    - Percent-encodes unencoded '@' and '#' characters in a parsed DB password.
     """
     if "://" not in raw_url:
         return raw_url

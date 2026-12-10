@@ -9,7 +9,7 @@
 
 ---
 
-## Live Deployment
+## Live Demo & Production Links
 
 | Service | Platform | Region / Notes | Live URL |
 |---|---|---|---|
@@ -18,7 +18,7 @@
 | **API Health Check** | Render | Verifies API + Supabase PostgreSQL status | [https://calorie-tracker-backend-m1vj.onrender.com/api/health](https://calorie-tracker-backend-m1vj.onrender.com/api/health) |
 | **Interactive Swagger Docs** | Render | OpenAPI 3.1 interactive API explorer | [https://calorie-tracker-backend-m1vj.onrender.com/docs](https://calorie-tracker-backend-m1vj.onrender.com/docs) |
 | **ReDoc Documentation** | Render | Structured API reference | [https://calorie-tracker-backend-m1vj.onrender.com/redoc](https://calorie-tracker-backend-m1vj.onrender.com/redoc) |
-| **Database** | Supabase | Managed PostgreSQL (`postgres`, Asia Pacific - Tokyo) | Managed via Session Pooler (SSL) |
+| **Database** | Supabase | `postgres`, Asia Pacific (Tokyo); Session Pooler (SSL) | [Supabase](https://supabase.com) |
 
 ---
 
@@ -119,110 +119,122 @@ AI_Calorie_calculator/
 
 ## Production Database Architecture (Supabase + SQLAlchemy + Alembic)
 
-- **Supabase PostgreSQL:** All production application data (`users`, `user_profiles`, `foods`, `favorite_foods`, `food_diary`, `nutrition_goals`, `nutrition_history`, `water_logs`, `weight_history`, `calorie_preferences`, `calorie_history`) is stored in **Supabase PostgreSQL** (`postgres` database, **Asia Pacific (Tokyo)** region).
+- **Supabase PostgreSQL:** Production uses the `postgres` database in the **Asia Pacific (Tokyo)** region. The schema contains 11 application tables (`users`, `user_profiles`, `foods`, `favorite_foods`, `food_diary`, `nutrition_goals`, `nutrition_history`, `water_logs`, `weight_history`, `calorie_preferences`, and `calorie_history`), plus Alembic's `alembic_version` table.
 - **Session Pooler Connection:** The Render backend connects through the **Supabase Session Pooler** (`port 5432`) so FastAPI's persistent SQLAlchemy pool and Alembic migrations work reliably over IPv4 with **SSL enforced** (`sslmode=require` via both `DATABASE_URL` and `backend/app/database.py`).
-- **Driver Normalization:** [`backend/app/config.py`](backend/app/config.py) automatically converts `postgres://` or `postgresql://` connection strings into `postgresql+psycopg://` for SQLAlchemy + `psycopg[binary]` and shares the exact same `DATABASE_URL` with [`backend/alembic/env.py`](backend/alembic/env.py).
+- **Driver Normalization:** [`backend/app/config.py`](backend/app/config.py) normalizes supported PostgreSQL URL schemes to SQLAlchemy's `postgresql+psycopg` driver for `psycopg[binary]`. [`backend/alembic/env.py`](backend/alembic/env.py) imports the same environment-derived URL used by FastAPI.
 - **Schema Migrations:** All schema updates are strictly version-controlled with **Alembic** (`backend/alembic/versions/0001` through `0006`), never created ad hoc in production with `create_all`.
 
 ### Configure `DATABASE_URL` Securely
-Never place real database credentials in code, `alembic.ini`, `render.yaml`, or `README.md`:
-- Store the production Supabase Session Pooler connection string **only** inside **Render → Environment → Environment Variables** as `DATABASE_URL`:
-  ```text
-  DATABASE_URL=postgresql+psycopg://postgres.<PROJECT_REF>:<URL_ENCODED_PASSWORD>@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres?sslmode=require
-  ```
-- Store local development credentials **only** inside `backend/.env` (which is ignored by `.gitignore`).
+Never place database credentials or connection strings in source code, `alembic.ini`, `render.yaml`, documentation, logs, or screenshots. Set `DATABASE_URL` as a private environment variable in the Render dashboard for production and in the ignored `backend/.env` file for local development. Use the Supabase Session Pooler value, enable SSL, and URL-encode reserved characters in a password before configuring it. The application normalizes the URL for the existing psycopg driver.
 
 ---
 
-## Completed Migration Guide: Render PostgreSQL → Supabase
+## Completed Database Migration: Render PostgreSQL → Supabase PostgreSQL
 
-To preserve all historical users, profiles, food logs, nutrition goals, and weight records when transitioning from Render's managed PostgreSQL to **Supabase PostgreSQL (Tokyo)**, the following zero-data-loss workflow was used:
+The production database migration from the former Render PostgreSQL database to **Supabase PostgreSQL (Tokyo)** has been **completed and successfully verified**. Verification covered the expected 12 tables (11 application tables plus `alembic_version`), migrated data using aggregate record counts, Alembic revision `0006_phase10_food_diary`, existing-account login, food search, food diary access, and the production health endpoint. No personal records or credentials are included here.
 
-### 1. Backup Source Database (`pg_dump`)
-Export a custom-format archive (`.dump`) without role/ACL locks so it restores cleanly into Supabase's `postgres` database:
+The following commands document the backup/restore procedure used. They use environment variable names rather than embedding connection strings. Supply those values privately in your shell or a secure password manager; do not paste them into source files or commit them.
+
+### 1. Back up the source database
+
+Run `pg_dump` from a machine with PostgreSQL client tools installed and access to the source database. Custom format preserves a portable archive; `--no-owner` and `--no-acl` avoid restoring source-specific role and permission metadata.
 ```bash
-pg_dump -Fc --no-owner --no-acl -f render_backup.dump "$SOURCE_RENDER_DATABASE_URL"
+pg_dump --format=custom --no-owner --no-acl \
+  --file=render_backup.dump "$SOURCE_DATABASE_URL"
 ```
 
-### 2. Restore Backup into Supabase (`pg_restore`)
-Restore the archive into the Supabase database using the **Supabase Session Pooler** URI:
-```bash
-pg_restore --no-owner --no-acl -d "$SUPABASE_SESSION_POOLER_URL" render_backup.dump
-```
-*(Delete `render_backup.dump` afterward or keep it locally outside Git — `*.dump` and `render_backup.dump` are excluded in `.gitignore`.)*
+Keep database archives in a secure, access-restricted location. The existing `render_backup.dump` is ignored by Git; do not add it to a commit or publish it.
 
-### 3. Verify Restored Tables & Alembic Version
-Connect with `psql` or run Alembic against the target URL to confirm all tables, records, and migration revision history match:
+### 2. Restore into Supabase PostgreSQL
+
+Confirm the target is the intended Supabase `postgres` database, then restore through the Supabase Session Pooler:
 ```bash
-psql "$SUPABASE_SESSION_POOLER_URL" -c "\dt"
-psql "$SUPABASE_SESSION_POOLER_URL" -c "SELECT version_num FROM alembic_version;"
+pg_restore --verbose --no-owner --no-acl \
+  --dbname="$TARGET_DATABASE_URL" render_backup.dump
 ```
-From `backend/`:
+
+### 3. Verify schema, migrated records, and migration revision
+
+List the expected tables in the `public` schema; there should be 12 entries:
+```bash
+psql "$TARGET_DATABASE_URL" -c "\dt public.*"
+```
+
+The expected tables are `alembic_version`, `calorie_history`, `calorie_preferences`, `favorite_foods`, `food_diary`, `foods`, `nutrition_goals`, `nutrition_history`, `user_profiles`, `users`, `water_logs`, and `weight_history`. Compare aggregate row counts for the application tables between source and target; do not select or publish personal user data.
+
+Verify the database revision directly:
+```bash
+psql "$TARGET_DATABASE_URL" -c "SELECT version_num FROM alembic_version;"
+```
+
+It should report `0006_phase10_food_diary`. You can also run Alembic from the `backend/` directory, with `DATABASE_URL` set to the target in your private environment:
 ```powershell
 .\.venv\Scripts\alembic.exe current
-# Expected head: 0006_phase10_food_diary (head)
 ```
 
-### 4. Update Render Environment & Verify Live Endpoints
-1. In **Render Dashboard → `calorie-tracker-backend-m1vj` → Environment**, replace `DATABASE_URL` with the **Supabase Session Pooler** connection string and redeploy.
-2. Verify `/api/health`:
+### 4. Configure the existing Render service and smoke-test
+
+1. In **Render Dashboard → `calorie-tracker-backend-m1vj` → Environment**, set the existing `DATABASE_URL` variable to the Supabase Session Pooler value and redeploy the existing backend service. Do not create a new Render PostgreSQL database.
+2. Check the production health endpoint:
    ```bash
    curl https://calorie-tracker-backend-m1vj.onrender.com/api/health
-   # Expected: {"status":"healthy","environment":"production","backend":"FastAPI","database":"connected",...}
    ```
-3. Verify existing user login (`POST /api/auth/login`), food search (`GET /api/foods/search?q=Idli`), food diary entries (`GET /api/diary`), and dashboard summaries (`GET /api/dashboard/summary`) persist seamlessly against Supabase.
+   The response should show a healthy API and a connected database.
+3. Use the deployed application to verify that an existing account can log in, food search returns results, and food diary entries are available. These checks were completed successfully after migration.
 
 ---
 
 ## Database Backup & Restore Commands (Ongoing Maintenance)
 
-Create a portable backup anytime using environment variables:
+For a future backup or restore, first set the relevant environment variable securely in your shell. Avoid putting a database URL directly in a command that may be saved to shell history.
 ```bash
-# Create compressed backup (ignored by .gitignore)
-pg_dump -Fc --no-owner --no-acl -f nutripulse_backup.dump "$DATABASE_URL"
+pg_dump --format=custom --no-owner --no-acl \
+  --file=nutripulse_backup.dump "$DATABASE_URL"
 
-# Restore into a fresh PostgreSQL target
-pg_restore --no-owner --no-acl -d "$TARGET_DATABASE_URL" nutripulse_backup.dump
+# Restore only to a deliberately selected target database
+pg_restore --verbose --no-owner --no-acl \
+  --dbname="$TARGET_DATABASE_URL" nutripulse_backup.dump
 ```
+Backups can contain personal data. Store them securely, restrict access, and never commit or upload them to a public repository.
 
 ---
 
 ## Local Installation & Running Instructions
 
 ### 1. Prerequisites
-- **Node.js** 18+ and **npm**
+- **Node.js** 20.19+ or 22.12+ and **npm** (required by the Vite version in this project)
 - **Python** 3.12+
 - **PostgreSQL** 14+ (local database `calorie_tracker_db`, or a dev Supabase project)
+- PostgreSQL client tools (`psql`, `pg_dump`, and `pg_restore`) for database setup and backup tasks
 
 ### 2. Backend Setup (`backend/`)
 ```powershell
-cd d:\AI_Calorie_calculator\backend
+cd .\backend
 python -m venv .venv
 .\.venv\Scripts\pip.exe install -r requirements.txt
-Copy-Item .env.example .env
-# Edit backend\.env with your local PostgreSQL DATABASE_URL and JWT_SECRET_KEY
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Edit .env and set DATABASE_URL and a private JWT_SECRET_KEY
 ```
 
-Run Alembic migrations to initialize tables and verify current head:
+Create a local database named `calorie_tracker_db` using your local PostgreSQL tools (for example, `createdb calorie_tracker_db`), then run the migrations:
 ```powershell
-cd d:\AI_Calorie_calculator\backend
 .\.venv\Scripts\alembic.exe upgrade head
 ```
 
-Start the FastAPI backend locally:
+Run the API from the repository root in a second terminal:
 ```powershell
-cd d:\AI_Calorie_calculator
-backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+.\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
+The backend seeds its food catalogue at startup. Local API documentation is available at `http://127.0.0.1:8000/docs`.
 
 ### 3. Frontend Setup (Root)
 ```powershell
-cd d:\AI_Calorie_calculator
+# Run these commands from the repository root in a separate terminal.
 npm install
-Copy-Item .env.example .env
-# .env defaults VITE_API_BASE_URL=http://localhost:8000 for local development
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 npm run dev
 ```
+The root `.env.example` points the frontend to the local API. Keep the Vercel production API URL in Vercel's environment settings, not in a local secrets file.
 
 ### 4. AI Model Setup (Optional / External GPU)
 Model training stays decoupled from FastAPI. Follow [`backend/ai/README_TRAINING.md`](backend/ai/README_TRAINING.md) on **Google Colab (T4 GPU)** or a local GPU, then place `food_classifier.keras`, `class_names.json`, and `model_config.json` into `backend/ai/models/`. Without `.keras` weights, FastAPI skips importing TensorFlow to conserve RAM while OpenCV portion estimation and manual food logging remain active. Uploaded food photos are processed transiently and deleted immediately in a `finally` block.
@@ -235,7 +247,7 @@ Model training stays decoupled from FastAPI. Follow [`backend/ai/README_TRAINING
 
 | Variable | Local Example | Production Setting (Render) |
 |---|---|---|
-| `DATABASE_URL` | `postgresql+psycopg://postgres:YOUR_PASS@localhost:5432/calorie_tracker_db` | Supabase Session Pooler URI with `?sslmode=require` |
+| `DATABASE_URL` | Configure for your local PostgreSQL database; keep credentials private | Supabase Session Pooler value with SSL required; configure privately in Render |
 | `JWT_SECRET_KEY` | Random 32+ char string | Generated/stored privately in Render |
 | `ENVIRONMENT` | `development` | `production` |
 | `FRONTEND_URL` | `http://localhost:5173` | `https://ai-calorie-calculator-pink.vercel.app` |
@@ -252,10 +264,27 @@ Model training stays decoupled from FastAPI. Follow [`backend/ai/README_TRAINING
 
 ---
 
-## Cloud Deployment Overview (Current Architecture)
+## Deployment Instructions
 
-- **Backend on Render:** Uses [`render.yaml`](render.yaml) (`rootDir: backend`, `buildCommand: pip install -r requirements.txt`, `preDeployCommand: alembic upgrade head`, `startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT`, `healthCheckPath: /api/health`). Note that **no Render PostgreSQL database is created** — Render connects directly to your external **Supabase PostgreSQL** instance via `DATABASE_URL`.
-- **Frontend on Vercel:** Uses [`vercel.json`](vercel.json) (`npm install`, `npm run build`, output directory `dist`, SPA rewrites `/(.*) -> /index.html`) with `VITE_API_BASE_URL` pointing to `https://calorie-tracker-backend-m1vj.onrender.com`.
+The production deployment is already live. These steps describe how to redeploy the existing services without creating a replacement database or changing their public URLs.
+
+### Frontend: Vercel
+
+1. Import the repository into the existing Vercel project and select the `main` branch.
+2. Use the repository root, `npm install`, `npm run build`, and `dist` as the output directory. [`vercel.json`](vercel.json) already configures the Vite build and SPA rewrites.
+3. Set `VITE_API_BASE_URL` in the Vercel project environment to the existing Render backend base URL. Set it for the intended deployment environments, then redeploy.
+4. Confirm the application loads at [https://ai-calorie-calculator-pink.vercel.app](https://ai-calorie-calculator-pink.vercel.app) and can reach the API.
+
+### Backend: Render
+
+1. Keep using the existing `calorie-tracker-backend-m1vj` web service and its current public URL.
+2. The [`render.yaml`](render.yaml) blueprint defines the backend root directory (`backend`), existing build command, Alembic pre-deploy migration, start command, and `/api/health` check. Do not add a Render PostgreSQL database.
+3. Configure `DATABASE_URL` privately in the Render dashboard to use the Supabase Session Pooler. Configure the JWT secret and frontend/CORS settings there as well.
+4. Deploy the service and check [the production health endpoint](https://calorie-tracker-backend-m1vj.onrender.com/api/health).
+
+### Database: Supabase
+
+The existing production database is Supabase PostgreSQL, database `postgres`, in Asia Pacific (Tokyo). Render receives its database setting externally; do not put credentials in the Blueprint or repository. Database schema changes must be reviewed and applied through Alembic migrations.
 
 ---
 
@@ -282,8 +311,8 @@ Key route groups: `/api/auth/*`, `/api/profile/*`, `/api/calorie/*`, `/api/nutri
 
 ```powershell
 # Backend test suite (Auth, Calorie, Nutrition, Foods, AI Scanner, Portion, Diary, Analytics, Security & Perf)
-$env:PYTHONPATH="d:\AI_Calorie_calculator\backend"
-backend\.venv\Scripts\python.exe -m pytest backend\tests\ -v
+$env:PYTHONPATH = (Resolve-Path .\backend).Path
+.\backend\.venv\Scripts\python.exe -m pytest .\backend\tests -v
 
 # Frontend lint and production Vite build
 npm run lint
