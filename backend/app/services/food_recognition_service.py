@@ -42,20 +42,23 @@ class FoodRecognitionService:
     def initialize(
         self,
         models_dir: Path | None = None,
-        bootstrap_storage: bool = True,
+        bootstrap_storage: bool | None = None,
     ) -> None:
         """
         Ensure optimized LiteRT model artifacts are verified locally (downloading from
-        private Supabase Storage on cache miss if configured), then load once on startup.
+        private Supabase Storage on default startup cache miss if configured), then load once.
         Skips redundant reloads if already initialized unless an explicit `models_dir` is supplied.
+        When an explicit override `models_dir` is provided and `bootstrap_storage` is omitted,
+        remote storage download is skipped so callers/tests inspect that directory as-is.
         """
         if models_dir is None and self._predictor is not None:
             return
         if models_dir is not None:
             self.models_dir = Path(models_dir).resolve()
 
+        should_bootstrap = (models_dir is None) if bootstrap_storage is None else bootstrap_storage
         storage_error: str | None = None
-        if bootstrap_storage:
+        if should_bootstrap:
             storage_info = model_storage_service.ensure_model_artifacts(target_dir=self.models_dir)
             self.storage_status = storage_info
             if not storage_info.get("ready"):
