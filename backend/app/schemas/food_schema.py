@@ -221,10 +221,14 @@ class ScannerPredictionItem(BaseModel):
 
 class ScannerPredictResponse(BaseModel):
     success: bool
+    model_name: str = "NutriPulse-MobileNetV2-FoodClassifier"
+    model_version: str = "1.0.0"
     predicted_food: str
     confidence: float = Field(..., ge=0.0, le=1.0)
     confidence_threshold: float = Field(..., ge=0.0, le=1.0)
     low_confidence: bool
+    confidence_warning: str | None = None
+    top_5_predictions: list[ScannerPredictionItem] = Field(default_factory=list)
     alternatives: list[ScannerPredictionItem] = Field(default_factory=list)
     database_match: bool
     matched_food: FoodItemResponse | None = None
@@ -240,11 +244,16 @@ class ScannerClassesResponse(BaseModel):
 
 
 class ScannerStatusResponse(BaseModel):
+    ai_available: bool = False
     model_loaded: bool
     model_name: str
+    model_version: str = "1.0.0"
     architecture: str
     supported_class_count: int
+    num_classes: int = 0
+    integrity_status: str = "unavailable"
     confidence_threshold: float
+    initialization_error: str | None = None
     status_message: str
 
 

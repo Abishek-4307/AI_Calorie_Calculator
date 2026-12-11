@@ -162,5 +162,11 @@ def preprocess_for_mobilenetv2(
 
     # MobileNetV2 preprocess_input scales [0, 255] -> [-1.0, 1.0]
     normalized = (resized.astype(np.float32) / 127.5) - 1.0
-    return np.expand_dims(normalized, axis=0)
+    batch = np.expand_dims(normalized, axis=0)
+    expected_shape = (1, target_height, target_width, 3)
+    if batch.shape != expected_shape or batch.dtype != np.float32:
+        raise ValueError(f"Invalid preprocessed tensor shape/dtype: {batch.shape}, {batch.dtype}")
+    if not np.all(np.isfinite(batch)):
+        raise ValueError("Preprocessed image tensor contains non-finite values.")
+    return batch
 

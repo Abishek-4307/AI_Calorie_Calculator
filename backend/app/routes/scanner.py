@@ -171,21 +171,16 @@ async def predict_food_from_image(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ext, _content_type = validate_upload_metadata(file)
+    validate_upload_metadata(file)
     contents = await file.read()
     validate_image_size(contents)
 
-    temp_path: Path | None = None
-    try:
-        temp_path = save_temp_image(contents, ext)
-        result = food_recognition_service.predict_food_image(
-            image_source=temp_path,
-            db=db,
-            user_id=current_user.user_id,
-        )
-        return ScannerPredictResponse(**result)
-    finally:
-        cleanup_temp_file(temp_path)
+    result = food_recognition_service.predict_food_image(
+        image_source=contents,
+        db=db,
+        user_id=current_user.user_id,
+    )
+    return ScannerPredictResponse(**result)
 
 
 def _compute_nutrition_from_food(food: FoodItemResponse, quantity_grams: float) -> FoodCalculateResponse:

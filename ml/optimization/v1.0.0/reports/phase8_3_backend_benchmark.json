@@ -1,0 +1,21 @@
+{
+  "benchmarked_at_utc": "2026-12-11T08:40:57.629705+00:00",
+  "platform": "Windows 11",
+  "python_executable": "C:\\Users\\abishek\\.gemini\\antigravity\\brain\\be01e694-64af-4992-a6cd-159aabd69d29\\scratch\\prod_litert_venv\\Scripts\\python.exe",
+  "tensorflow_loaded": false,
+  "sklearn_loaded": false,
+  "model_load_time_seconds": 0.0661,
+  "cold_startup_seconds": 1.8754,
+  "rss_baseline_mb": 18.1,
+  "rss_after_runtime_and_fastapi_import_mb": 104.25,
+  "rss_after_model_load_mb": 132.17,
+  "rss_after_inference_mb": 145.85,
+  "peak_inference_rss_mb": 196.88,
+  "private_bytes_mb": 598.36,
+  "warm_model_latency_ms": 13.31,
+  "warm_e2e_http_predict_latency_ms": 22.83,
+  "p95_e2e_http_predict_latency_ms": 33.19,
+  "under_512mb_limit": true,
+  "under_450mb_safety_target": true,
+  "render_linux_caveat": "Measured locally on Windows 11 inside a TensorFlow-free FastAPI + LiteRT process; Linux Render container RSS must be verified after Phase 8.4 deployment."
+}

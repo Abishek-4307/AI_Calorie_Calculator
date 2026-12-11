@@ -35,9 +35,26 @@ render_restore.list
 *.db-journal
 *.db-wal
 
-# Temporary Uploaded Images
+# Temporary Uploaded Images & Runtime Model Cache
 backend/uploads/*
 !backend/uploads/.gitkeep
+backend/ml_models_cache/
+
+# Machine Learning Datasets, Backups, Caches & Checkpoints (Phase 2+)
+ml/datasets/
+ml/raw_downloads/
+ml/backups/
+ml/reports/*.png
+ml/evaluation/*.png
+ml/optimization/*/package/
+ml/optimization/*/models/
+ml/optimization/*/reports/*.png
+.ipynb_checkpoints/
+_*_best.keras
+*_best.keras
+*.keras
+*.tflite
+*.h5
 
 # Editor directories and files
 .vscode/*

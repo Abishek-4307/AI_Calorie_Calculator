@@ -6,7 +6,22 @@ from urllib.parse import quote
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = BASE_DIR.parent
 load_dotenv(BASE_DIR / ".env")
+
+_default_local_pkg = PROJECT_ROOT / "ml" / "optimization" / "v1.0.0" / "package"
+_default_cache_dir = BASE_DIR / "ml_models_cache" / "v1.0.0"
+_ml_models_raw = os.getenv("ML_MODELS_DIR", "").strip()
+if _ml_models_raw:
+    ML_MODELS_DIR = (
+        Path(_ml_models_raw)
+        if Path(_ml_models_raw).is_absolute()
+        else (PROJECT_ROOT / _ml_models_raw)
+    ).resolve()
+elif _default_local_pkg.exists():
+    ML_MODELS_DIR = _default_local_pkg.resolve()
+else:
+    ML_MODELS_DIR = _default_cache_dir.resolve()
 
 
 def normalize_database_url(raw_url: str) -> str:
@@ -106,3 +121,10 @@ ALLOWED_IMAGE_MIME_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"
 MIN_IMAGE_DIMENSION = int(os.getenv("MIN_IMAGE_DIMENSION", "32"))
 MAX_IMAGE_DIMENSION = int(os.getenv("MAX_IMAGE_DIMENSION", "8000"))
 SCANNER_CONFIDENCE_THRESHOLD = float(os.getenv("SCANNER_CONFIDENCE_THRESHOLD", "0.60"))
+
+# Server-side private Supabase Storage configuration for optimized TFLite artifacts (never expose keys to frontend)
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_MODEL_BUCKET = os.getenv("SUPABASE_MODEL_BUCKET", "ml-models").strip()
+SUPABASE_MODEL_PREFIX = os.getenv("SUPABASE_MODEL_PREFIX", "v1.0.0").strip().strip("/")
+MODEL_DOWNLOAD_TIMEOUT_SECONDS = float(os.getenv("MODEL_DOWNLOAD_TIMEOUT_SECONDS", "60"))

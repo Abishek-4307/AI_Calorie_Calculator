@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Cpu,
   Database,
@@ -9,6 +10,7 @@ import {
   Layers,
   Loader2,
   Plus,
+  RotateCcw,
   Ruler,
   Scale,
   ScanLine,
@@ -27,11 +29,14 @@ import { MEAL_SECTIONS, useApp } from '@/context/AppContext'
 import { api } from '@/services/api'
 
 function mapScannerError(err) {
-  if (!err?.response) {
+  if (err?.isTimeout) {
+    return 'Request timed out while waiting for the AI Food Scanner backend. Please try again.'
+  }
+  if (err?.isNetworkError || (!err?.status && !err?.response)) {
     return 'Network error: unable to reach the AI Food Scanner backend.'
   }
-  const status = err.response.status
-  const detail = err.response.data?.detail
+  const status = err.status ?? err.response?.status
+  const detail = err.detail || err.message || err.response?.data?.detail
   if (status === 413) {
     return detail || 'Image file exceeds the maximum allowed size (5 MB).'
   }
@@ -41,11 +46,11 @@ function mapScannerError(err) {
   if (status === 503) {
     return (
       detail ||
-      'AI classifier model is not loaded on the server yet. Select a food manually below to run OpenCV portion estimation and nutrition calculation.'
+      'AI classifier model is unavailable on the server. Select a food manually below to run portion estimation and nutrition calculation.'
     )
   }
   if (status === 401) {
-    return 'Please sign in again to use the AI Food Scanner.'
+    return 'Your session expired. Please sign in again to use the AI Food Scanner.'
   }
   return detail || 'Unable to analyze food image right now.'
 }
@@ -74,6 +79,7 @@ export default function FoodScanner() {
   const [portionStatus, setPortionStatus] = useState(null)
   const [supportedClasses, setSupportedClasses] = useState([])
   const [statusLoading, setStatusLoading] = useState(true)
+  const [statusError, setStatusError] = useState('')
 
   // Phase 9 Calibration & Depth Options
   const [referenceObject, setReferenceObject] = useState('none')
@@ -82,6 +88,9 @@ export default function FoodScanner() {
   const [showOverlay, setShowOverlay] = useState(true)
 
   const [analysisResult, setAnalysisResult] = useState(null)
+  const [selectedPredictionName, setSelectedPredictionName] = useState('')
+  const [isFoodConfirmed, setIsFoodConfirmed] = useState(false)
+  const [portionNotice, setPortionNotice] = useState('')
   const [scanError, setScanError] = useState('')
 
   // Selected food from DB + Portion nutrition state
@@ -92,6 +101,7 @@ export default function FoodScanner() {
   const [calculatedNutrition, setCalculatedNutrition] = useState(null)
   const [isCalculating, setIsCalculating] = useState(false)
   const [isAddingToDiary, setIsAddingToDiary] = useState(false)
+  const [addedDiaryKey, setAddedDiaryKey] = useState('')
   const [selectedMeal, setSelectedMeal] = useState('Lunch')
 
   // Manual search fallback / override
@@ -104,19 +114,24 @@ export default function FoodScanner() {
     let active = true
     async function loadScannerMetadata() {
       setStatusLoading(true)
+      setStatusError('')
       try {
-        const [statusData, classesData, pStatusData] = await Promise.all([
+        const [statusRes, classesRes, portionRes] = await Promise.allSettled([
           api.getScannerStatus(),
           api.getScannerClasses(),
           api.getPortionStatus(),
         ])
         if (!active) return
-        setScannerStatus(statusData)
-        setSupportedClasses(classesData?.classes || [])
-        setPortionStatus(pStatusData)
-      } catch {
-        if (!active) return
-        setScannerStatus(null)
+        if (statusRes.status === 'fulfilled') {
+          setScannerStatus(statusRes.value)
+        } else {
+          setScannerStatus(null)
+          setStatusError(mapScannerError(statusRes.reason))
+        }
+        setSupportedClasses(
+          classesRes.status === 'fulfilled' ? classesRes.value?.classes || [] : []
+        )
+        setPortionStatus(portionRes.status === 'fulfilled' ? portionRes.value : null)
       } finally {
         if (active) setStatusLoading(false)
       }
@@ -129,10 +144,12 @@ export default function FoodScanner() {
 
   const applyManualFoodSelection = useCallback((foodRecord, customGrams = null, sourceLabel = 'user_confirmed') => {
     setActiveFood(foodRecord)
+    setAddedDiaryKey('')
     if (!foodRecord) {
       setCalculatedNutrition(null)
       setGramsInput('')
       setPortionPresets([])
+      setIsFoodConfirmed(false)
       return
     }
     const presets = buildFallbackPresets(foodRecord)
@@ -140,6 +157,7 @@ export default function FoodScanner() {
     const defaultGrams = customGrams || foodRecord.default_serving_size || 100
     setGramsInput(String(defaultGrams))
     setQuantitySource(sourceLabel)
+    setIsFoodConfirmed(true)
 
     const factor = defaultGrams / 100
     setCalculatedNutrition({
@@ -158,10 +176,14 @@ export default function FoodScanner() {
     setSelectedFile(file)
     setPreviewUrl(dataUrl)
     setAnalysisResult(null)
+    setSelectedPredictionName('')
+    setIsFoodConfirmed(false)
+    setPortionNotice('')
     setScanError('')
     setActiveFood(null)
     setCalculatedNutrition(null)
     setPortionPresets([])
+    setAddedDiaryKey('')
     setUploadProgress(0)
   }
 
@@ -169,98 +191,15 @@ export default function FoodScanner() {
     setSelectedFile(null)
     setPreviewUrl('')
     setAnalysisResult(null)
+    setSelectedPredictionName('')
+    setIsFoodConfirmed(false)
+    setPortionNotice('')
     setScanError('')
     setActiveFood(null)
     setCalculatedNutrition(null)
     setPortionPresets([])
+    setAddedDiaryKey('')
     setUploadProgress(0)
-  }
-
-  const runPortionAnalysis = async (overrideFood = null) => {
-    if (!selectedFile) {
-      toast.error('Please upload or capture a food photo first.')
-      return
-    }
-
-    setIsAnalyzing(true)
-    setUploadProgress(5)
-    setScanError('')
-
-    try {
-      const options = {
-        reference_object: referenceObject,
-        reference_known_cm: referenceKnownCm ? Number(referenceKnownCm) : undefined,
-        estimated_depth_cm: estimatedDepthCm ? Number(estimatedDepthCm) : undefined,
-      }
-      if (overrideFood?.food_id) {
-        options.confirmed_food_id = overrideFood.food_id
-      }
-
-      const response = await api.analyzeFoodPortion(selectedFile, options, (pct) => setUploadProgress(pct))
-      setUploadProgress(100)
-      setAnalysisResult(response)
-      setPortionPresets(response.portion_presets || [])
-
-      if (response.matched_food) {
-        setActiveFood(response.matched_food)
-        if (response.portion?.estimated_grams) {
-          setGramsInput(String(response.portion.estimated_grams))
-          setQuantitySource(response.portion.quantity_source || 'ai_estimated')
-          setCalculatedNutrition(response.estimated_nutrition)
-        } else {
-          const fallbackG = response.matched_food.default_serving_size || 100
-          setGramsInput(String(fallbackG))
-          setQuantitySource('user_confirmed')
-          await handleRecalculatePortion(fallbackG, 'user_confirmed', response.matched_food.food_id)
-        }
-        setShowManualSearch(false)
-      } else {
-        setActiveFood(null)
-        setCalculatedNutrition(null)
-        setShowManualSearch(true)
-        setManualQuery(response.predicted_food || '')
-      }
-
-      if (!response.portion?.supported_food_type) {
-        toast.info(
-          `Automatic portion estimation is not supported for "${response.predicted_food}". Please select grams manually.`
-        )
-      } else if (response.manual_confirmation_required) {
-        toast.warning(
-          `Estimated ~${response.portion?.estimated_grams ?? '?'} g. Review and confirm portion weight below.`
-        )
-      } else {
-        toast.success(
-          `Identified ${response.predicted_food} (~${response.portion?.estimated_grams} g estimated)`
-        )
-      }
-    } catch (err) {
-      const msg = mapScannerError(err)
-      setScanError(msg)
-      if (err?.response?.status === 503) {
-        setShowManualSearch(true)
-      }
-      toast.error(msg)
-    } finally {
-      setIsAnalyzing(false)
-    }
-  }
-
-  const handleManualSearch = async (queryText) => {
-    const q = (queryText ?? manualQuery).trim()
-    if (!q) {
-      setManualResults([])
-      return
-    }
-    setManualSearching(true)
-    try {
-      const res = await api.searchFoods({ q, page: 1, page_size: 12 })
-      setManualResults(res?.foods || [])
-    } catch {
-      toast.error('Failed to search the food database.')
-    } finally {
-      setManualSearching(false)
-    }
   }
 
   const handleRecalculatePortion = async (newGrams, sourceType = 'user_confirmed', explicitFoodId = null) => {
@@ -281,18 +220,230 @@ export default function FoodScanner() {
       setGramsInput(String(res.quantity_grams))
       setQuantitySource(res.quantity_source)
       setCalculatedNutrition(res)
+      setAddedDiaryKey('')
       if (sourceType === 'user_confirmed' || sourceType === 'preset') {
         toast.success(`Updated nutrition for ${res.quantity_grams} g of ${res.food_name}.`)
       }
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to recalculate nutrition for portion.')
+      toast.error(err?.message || 'Failed to recalculate nutrition for portion.')
     } finally {
       setIsCalculating(false)
     }
   }
 
+  const runPortionAnalysis = async (overrideFood = null, overrideFoodName = '') => {
+    if (!selectedFile) {
+      toast.error('Please upload or capture a food photo first.')
+      return
+    }
+    if (isAnalyzing) return
+
+    setIsAnalyzing(true)
+    setUploadProgress(5)
+    setScanError('')
+    setPortionNotice('')
+    setAddedDiaryKey('')
+
+    try {
+      const calibrationOptions = {
+        reference_object: referenceObject,
+        reference_known_cm: referenceKnownCm ? Number(referenceKnownCm) : undefined,
+        estimated_depth_cm: estimatedDepthCm ? Number(estimatedDepthCm) : undefined,
+      }
+
+      // Override flow: user clicked one of the Top-5 predictions or chose a food from manual search.
+      if (overrideFood?.food_id || overrideFoodName) {
+        const confirmedLabel = overrideFood?.food_name || overrideFoodName
+        const portionOpts = {
+          ...calibrationOptions,
+          ...(overrideFood?.food_id ? { confirmed_food_id: overrideFood.food_id } : {}),
+          ...(overrideFoodName ? { confirmed_food_name: overrideFoodName } : {}),
+        }
+
+        const portionRes = await api.analyzeFoodPortion(selectedFile, portionOpts, (pct) =>
+          setUploadProgress(pct)
+        )
+        setUploadProgress(100)
+
+        setAnalysisResult((prev) => ({
+          ...portionRes,
+          model_name: prev?.model_name || scannerStatus?.model_name,
+          model_version: prev?.model_version || scannerStatus?.model_version,
+          confidence_warning:
+            prev && confirmedLabel === prev.predicted_food ? prev.confidence_warning : null,
+          top_5_predictions: prev?.top_5_predictions || [],
+          alternatives: prev?.alternatives || portionRes.alternatives || [],
+        }))
+        setSelectedPredictionName(confirmedLabel)
+        setIsFoodConfirmed(Boolean(overrideFood?.food_id || portionRes.matched_food))
+        setPortionPresets(portionRes.portion_presets || [])
+
+        const resolvedFood = overrideFood || portionRes.matched_food
+        if (resolvedFood) {
+          setActiveFood(resolvedFood)
+          if (portionRes.portion?.estimated_grams) {
+            setGramsInput(String(portionRes.portion.estimated_grams))
+            setQuantitySource(portionRes.portion.quantity_source || 'ai_estimated')
+            setCalculatedNutrition(portionRes.estimated_nutrition)
+          } else {
+            const fallbackG = resolvedFood.default_serving_size || 100
+            setGramsInput(String(fallbackG))
+            setQuantitySource('user_confirmed')
+            await handleRecalculatePortion(fallbackG, 'user_confirmed', resolvedFood.food_id)
+          }
+          setShowManualSearch(false)
+        } else {
+          setActiveFood(null)
+          setCalculatedNutrition(null)
+          setShowManualSearch(true)
+          setManualQuery(confirmedLabel)
+        }
+
+        toast.success(`Switched dish to ${confirmedLabel}. Review portion and nutrition below.`)
+        return
+      }
+
+      // Standard AI scan: first run MobileNetV2 classification (/api/scanner/predict) for Top-5 & warnings,
+      // then pass confirmed_food_name to /api/scanner/analyze-portion so OpenCV estimates portion without double inference.
+      const predictRes = await api.predictFoodImage(selectedFile, (pct) =>
+        setUploadProgress(Math.round(pct * 0.6))
+      )
+      setUploadProgress(70)
+
+      let portionRes = null
+      try {
+        portionRes = await api.analyzeFoodPortion(
+          selectedFile,
+          {
+            ...calibrationOptions,
+            confirmed_food_name: predictRes.predicted_food,
+            ...(predictRes.matched_food?.food_id
+              ? { confirmed_food_id: predictRes.matched_food.food_id }
+              : {}),
+          },
+          (pct) => setUploadProgress(70 + Math.round(pct * 0.3))
+        )
+      } catch (portionErr) {
+        setPortionNotice(
+          mapScannerError(portionErr) ||
+            'Portion estimation is temporarily unavailable. Using standard database serving size instead.'
+        )
+      }
+      setUploadProgress(100)
+
+      const mergedResult = {
+        success: true,
+        model_name: predictRes.model_name,
+        model_version: predictRes.model_version,
+        predicted_food: predictRes.predicted_food,
+        recognition_confidence: predictRes.confidence,
+        recognition_source: 'mobilenetv2_model',
+        low_recognition_confidence: predictRes.low_confidence,
+        confidence_warning: predictRes.confidence_warning,
+        top_5_predictions: predictRes.top_5_predictions || [],
+        alternatives: predictRes.alternatives || [],
+        database_match: portionRes ? portionRes.database_match : predictRes.database_match,
+        matched_food: portionRes?.matched_food || predictRes.matched_food || null,
+        suggested_foods:
+          portionRes?.suggested_foods?.length > 0
+            ? portionRes.suggested_foods
+            : predictRes.suggested_foods || [],
+        portion: portionRes?.portion || null,
+        portion_presets: portionRes?.portion_presets || [],
+        estimated_nutrition: portionRes?.estimated_nutrition || null,
+        manual_confirmation_required: portionRes?.manual_confirmation_required ?? true,
+        latency_ms: predictRes.latency_ms,
+        message: predictRes.message,
+      }
+
+      setAnalysisResult(mergedResult)
+      setSelectedPredictionName(predictRes.predicted_food)
+      setIsFoodConfirmed(false)
+      setPortionPresets(mergedResult.portion_presets)
+
+      if (mergedResult.matched_food) {
+        setActiveFood(mergedResult.matched_food)
+        if (mergedResult.portion?.estimated_grams && mergedResult.estimated_nutrition) {
+          setGramsInput(String(mergedResult.portion.estimated_grams))
+          setQuantitySource(mergedResult.portion.quantity_source || 'ai_estimated')
+          setCalculatedNutrition(mergedResult.estimated_nutrition)
+        } else {
+          applyManualFoodSelection(
+            mergedResult.matched_food,
+            mergedResult.portion?.estimated_grams || mergedResult.matched_food.default_serving_size || 100,
+            mergedResult.portion?.estimated_grams ? 'ai_estimated' : 'user_confirmed'
+          )
+          setIsFoodConfirmed(false)
+        }
+        setShowManualSearch(false)
+      } else {
+        setActiveFood(null)
+        setCalculatedNutrition(null)
+        setShowManualSearch(true)
+        setManualQuery(predictRes.predicted_food || '')
+      }
+
+      if (predictRes.low_confidence) {
+        toast.warning(
+          `Low confidence (${Math.round(predictRes.confidence * 100)}%) for "${predictRes.predicted_food}". Check the Top-5 predictions or search manually.`
+        )
+      } else if (portionRes && !portionRes.portion?.supported_food_type) {
+        toast.info(
+          `Identified ${predictRes.predicted_food}. Automatic portion estimation is unavailable for this dish; select grams manually.`
+        )
+      } else if (portionRes?.portion?.estimated_grams) {
+        toast.success(
+          `Identified ${predictRes.predicted_food} (~${portionRes.portion.estimated_grams} g estimated)`
+        )
+      } else {
+        toast.success(`Identified ${predictRes.predicted_food}`)
+      }
+    } catch (err) {
+      const msg = mapScannerError(err)
+      setScanError(msg)
+      if ((err?.status ?? err?.response?.status) === 503) {
+        setShowManualSearch(true)
+      }
+      toast.error(msg)
+    } finally {
+      setIsAnalyzing(false)
+    }
+  }
+
+  const handleSelectTopPrediction = async (foodName) => {
+    if (!foodName || isAnalyzing) return
+    setSelectedPredictionName(foodName)
+    await runPortionAnalysis(null, foodName)
+  }
+
+  const handleManualSearch = async (queryText) => {
+    const q = (queryText ?? manualQuery).trim()
+    if (!q) {
+      setManualResults([])
+      return
+    }
+    setManualSearching(true)
+    try {
+      const res = await api.searchFoods({ q, page: 1, page_size: 12 })
+      setManualResults(res?.foods || [])
+    } catch {
+      toast.error('Failed to search the food database.')
+    } finally {
+      setManualSearching(false)
+    }
+  }
+
+  const currentDiaryKey =
+    activeFood && calculatedNutrition
+      ? `${activeFood.food_id}:${Number(calculatedNutrition.quantity_grams || gramsInput || 100)}:${selectedMeal}`
+      : ''
+
   const handleAddToDiary = async () => {
     if (!activeFood || !calculatedNutrition || isAddingToDiary) return
+    if (addedDiaryKey && addedDiaryKey === currentDiaryKey) {
+      toast.info('This meal entry was already added to your diary. Adjust grams or meal to log again.')
+      return
+    }
     const qtyGrams = Number(calculatedNutrition.quantity_grams || gramsInput || 100)
     const baseGrams = activeFood.default_serving_size || 100
     const multiplier = Math.round((qtyGrams / baseGrams) * 100) / 100
@@ -312,6 +463,8 @@ export default function FoodScanner() {
         quantityMultiplier: multiplier > 0 ? multiplier : 1,
         source: 'ai_food_scanner',
       })
+      setAddedDiaryKey(currentDiaryKey)
+      setIsFoodConfirmed(true)
       toast.success(`Added ${activeFood.food_name} (${qtyGrams} g) to ${selectedMeal}`)
     } catch (err) {
       toast.error(err?.message || 'Unable to save entry to Food Diary.')
@@ -320,8 +473,24 @@ export default function FoodScanner() {
     }
   }
 
-  const modelLoaded = Boolean(scannerStatus?.model_loaded)
+  const modelLoaded = Boolean(scannerStatus?.ai_available ?? scannerStatus?.model_loaded)
   const portionInfo = analysisResult?.portion
+  const top5List =
+    analysisResult?.top_5_predictions?.length > 0
+      ? analysisResult.top_5_predictions
+      : analysisResult
+      ? [
+          ...(analysisResult.predicted_food && analysisResult.recognition_confidence != null
+            ? [
+                {
+                  food_name: analysisResult.predicted_food,
+                  confidence: analysisResult.recognition_confidence,
+                },
+              ]
+            : []),
+          ...(analysisResult.alternatives || []),
+        ]
+      : []
 
   return (
     <div className="space-y-6">
@@ -357,9 +526,20 @@ export default function FoodScanner() {
                   <AlertTriangle className="h-3.5 w-3.5" />
                 )}
                 {modelLoaded
-                  ? `${scannerStatus.architecture} (${scannerStatus.supported_class_count} classes)`
-                  : 'Classifier Not Loaded'}
+                  ? `${scannerStatus.architecture} v${scannerStatus.model_version || '1.0.0'} (${scannerStatus.supported_class_count} classes)`
+                  : statusError
+                  ? 'Scanner Service Unreachable'
+                  : 'AI Model Unavailable'}
               </Badge>
+              {modelLoaded && scannerStatus?.integrity_status === 'verified' ? (
+                <Badge
+                  variant="outline"
+                  className="gap-1.5 border-emerald-200 bg-white text-emerald-700 px-3 py-1"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Integrity Verified
+                </Badge>
+              ) : null}
               {portionStatus?.available ? (
                 <Badge className="gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-700 px-3 py-1">
                   <Scale className="h-3.5 w-3.5" />
@@ -372,22 +552,30 @@ export default function FoodScanner() {
       </div>
 
       {/* Capabilities & Limitations Banner */}
-      <Card className="border-slate-200 bg-slate-50/70">
+      <Card className={modelLoaded ? 'border-slate-200 bg-slate-50/70' : 'border-amber-200 bg-amber-50/50'}>
         <CardContent className="flex flex-col gap-3 p-4">
           <div className="flex items-start gap-3">
             <Cpu className={`mt-0.5 h-5 w-5 shrink-0 ${modelLoaded ? 'text-emerald-600' : 'text-amber-600'}`} />
             <div className="flex-1 text-sm">
               <p className="font-semibold text-slate-900">
-                Phase 8 Classifier + Phase 9 OpenCV Portion Estimation
+                {modelLoaded
+                  ? `${scannerStatus.model_name || 'MobileNetV2 Food Classifier'} v${scannerStatus.model_version || '1.0.0'} + OpenCV Portion Estimation`
+                  : 'AI Food Scanner & OpenCV Portion Estimation'}
               </p>
               <p className="mt-0.5 text-slate-600">
-                {portionStatus?.limitations_note ||
+                {scannerStatus?.status_message ||
+                  statusError ||
+                  portionStatus?.limitations_note ||
                   'A single 2D photo provides approximate area-based weight estimates rather than exact physical weight. Always confirm or adjust grams manually.'}
               </p>
-              {!modelLoaded ? (
-                <p className="mt-1 text-xs font-medium text-amber-800">
-                  Tip: While the MobileNetV2 .keras weights await training, you can upload any food photo and pick a dish via &quot;Choose Food Manually&quot; to run OpenCV segmentation and portion estimation immediately.
+              {!modelLoaded && !statusLoading ? (
+                <p className="mt-1.5 text-xs font-medium text-amber-800">
+                  {scannerStatus?.initialization_error ||
+                    statusError ||
+                    'The server-side AI food classifier is currently unavailable. You can still use Manual Food Selection below to estimate portions and nutrition from PostgreSQL.'}
                 </p>
+              ) : modelLoaded && portionStatus?.limitations_note ? (
+                <p className="mt-1 text-xs text-slate-500">{portionStatus.limitations_note}</p>
               ) : null}
             </div>
           </div>
@@ -568,76 +756,156 @@ export default function FoodScanner() {
         <div className="lg:col-span-6 space-y-5">
           {analysisResult ? (
             <>
-              {/* 1. Food Recognition Result */}
+              {/* 1. Food Recognition Result & Top-5 Selection */}
               <Card>
                 <CardHeader className="pb-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle className="flex items-center gap-2 text-base">
-                      <Sparkles className="h-4 w-4 text-emerald-600" />
-                      Food Recognition
-                    </CardTitle>
-                    {analysisResult.recognition_confidence != null ? (
-                      <Badge
-                        variant={analysisResult.low_recognition_confidence ? 'outline' : 'default'}
-                        className={
-                          analysisResult.low_recognition_confidence
-                            ? 'border-amber-300 bg-amber-50 text-amber-800'
-                            : 'bg-emerald-600 text-white'
-                        }
-                      >
-                        {Math.round(analysisResult.recognition_confidence * 100)}% AI Confidence
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-800">
-                        User-Selected Food
-                      </Badge>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <Sparkles className="h-4 w-4 text-emerald-600" />
+                        Food Recognition
+                      </CardTitle>
+                      {analysisResult.model_version ? (
+                        <Badge variant="outline" className="text-[11px] text-slate-600">
+                          v{analysisResult.model_version}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {analysisResult.recognition_confidence != null ? (
+                        <Badge
+                          variant={analysisResult.low_recognition_confidence ? 'outline' : 'default'}
+                          className={
+                            analysisResult.low_recognition_confidence
+                              ? 'border-amber-300 bg-amber-50 text-amber-800'
+                              : 'bg-emerald-600 text-white'
+                          }
+                        >
+                          {Math.round(analysisResult.recognition_confidence * 100)}% AI Confidence
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-800">
+                          User-Selected Food
+                        </Badge>
+                      )}
+                      {isFoodConfirmed ? (
+                        <Badge variant="outline" className="gap-1 border-emerald-200 bg-emerald-50 text-emerald-800">
+                          <Check className="h-3 w-3" />
+                          Confirmed
+                        </Badge>
+                      ) : null}
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  {analysisResult.confidence_warning ? (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      <p className="leading-relaxed">{analysisResult.confidence_warning}</p>
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
                     <div>
                       <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                        Identified Food
+                        {isFoodConfirmed ? 'Confirmed Food' : 'Predicted Food'}
                       </p>
                       <p className="mt-0.5 text-xl font-bold text-slate-900">
                         {analysisResult.predicted_food}
                       </p>
+                      {analysisResult.latency_ms != null ? (
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          Inference time: {Math.round(analysisResult.latency_ms)} ms
+                        </p>
+                      ) : null}
                     </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setShowManualSearch((prev) => !prev)}
-                    >
-                      <Search className="h-3.5 w-3.5" />
-                      {showManualSearch ? 'Hide Manual Search' : 'Change Food Manually'}
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activeFood && !isFoodConfirmed ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            setIsFoodConfirmed(true)
+                            toast.success(`Confirmed "${activeFood.food_name}". Ready to review grams and log.`)
+                          }}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Accept Food
+                        </Button>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowManualSearch((prev) => !prev)}
+                      >
+                        <Search className="h-3.5 w-3.5" />
+                        {showManualSearch ? 'Hide Manual Search' : 'Search Different Food'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleRemove}
+                        disabled={isAnalyzing}
+                        className="text-slate-600 hover:text-slate-900"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Cancel &amp; Scan Another
+                      </Button>
+                    </div>
                   </div>
 
-                  {analysisResult.alternatives?.length > 0 ? (
+                  {portionNotice ? (
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-800">
+                      <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      <p>{portionNotice}</p>
+                    </div>
+                  ) : null}
+
+                  {top5List.length > 0 ? (
                     <div className="space-y-1.5">
                       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Alternative Predictions
+                        Top-{top5List.length} Predictions (click any option to switch)
                       </p>
-                      {analysisResult.alternatives.map((alt, idx) => {
-                        const pct = Math.round(alt.confidence * 1000) / 10
+                      {top5List.map((pred, idx) => {
+                        const pct = Math.round(pred.confidence * 1000) / 10
+                        const isSelected =
+                          (selectedPredictionName || analysisResult.predicted_food)?.toLowerCase() ===
+                          pred.food_name?.toLowerCase()
                         return (
-                          <div
-                            key={`${alt.food_name}-${idx}`}
-                            className="flex items-center gap-3 rounded-lg border border-slate-100 bg-white px-3 py-1.5 text-xs"
+                          <button
+                            key={`${pred.food_name}-${idx}`}
+                            type="button"
+                            disabled={isAnalyzing}
+                            onClick={() => handleSelectTopPrediction(pred.food_name)}
+                            className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                              isSelected
+                                ? 'border-emerald-400 bg-emerald-50/80 ring-1 ring-emerald-200'
+                                : 'border-slate-200 bg-white hover:border-emerald-300 hover:bg-slate-50'
+                            }`}
                           >
-                            <span className="w-28 truncate font-medium text-slate-800">
-                              {alt.food_name}
+                            <span className="w-5 shrink-0 font-mono text-[11px] font-semibold text-slate-400">
+                              #{idx + 1}
+                            </span>
+                            <span className="w-28 truncate font-medium text-slate-900">
+                              {pred.food_name}
                             </span>
                             <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
                               <div
-                                className="h-full rounded-full bg-emerald-500/80"
-                                style={{ width: `${Math.min(100, Math.max(pct, 1))}%` }}
+                                className={`h-full rounded-full ${
+                                  isSelected ? 'bg-emerald-600' : 'bg-emerald-500/75'
+                                }`}
+                                style={{ width: `${Math.min(100, Math.max(pct, 2))}%` }}
                               />
                             </div>
-                            <span className="w-10 text-right font-semibold text-slate-600">{pct}%</span>
-                          </div>
+                            <span className="w-12 text-right font-semibold tabular-nums text-slate-700">
+                              {pct}%
+                            </span>
+                          </button>
                         )
                       })}
                     </div>
@@ -747,28 +1015,36 @@ export default function FoodScanner() {
             </Card>
           )}
 
-          {/* 3. Suggested DB matches when exact name isn't matched */}
-          {analysisResult && !analysisResult.database_match && analysisResult.suggested_foods?.length > 0 && !activeFood ? (
-            <Card>
+          {/* 3. Suggested DB matches or no-match notice when exact food isn't matched */}
+          {analysisResult && !analysisResult.database_match && !activeFood ? (
+            <Card className="border-amber-200 bg-amber-50/40">
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm">Suggested Matches in Food Database</CardTitle>
+                <CardTitle className="text-sm">
+                  {analysisResult.suggested_foods?.length > 0
+                    ? 'Suggested Matches in Food Database'
+                    : `No Exact Database Match for "${analysisResult.predicted_food}"`}
+                </CardTitle>
                 <CardDescription>
-                  Select the exact dish preparation to scale nutrition accurately.
+                  {analysisResult.suggested_foods?.length > 0
+                    ? 'Select the exact dish preparation to scale nutrition accurately.'
+                    : 'Use Manual Food Selection below to search the nutrition database or choose an alternative from Top-5 Predictions.'}
                 </CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-wrap gap-2">
-                {analysisResult.suggested_foods.map((item) => (
-                  <Button
-                    key={item.food_id}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => applyManualFoodSelection(item, portionInfo?.estimated_grams || null)}
-                  >
-                    {item.food_name} ({item.calories} kcal / {item.default_serving_unit})
-                  </Button>
-                ))}
-              </CardContent>
+              {analysisResult.suggested_foods?.length > 0 ? (
+                <CardContent className="flex flex-wrap gap-2">
+                  {analysisResult.suggested_foods.map((item) => (
+                    <Button
+                      key={item.food_id}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => applyManualFoodSelection(item, portionInfo?.estimated_grams || null)}
+                    >
+                      {item.food_name} ({item.calories} kcal / {item.default_serving_unit})
+                    </Button>
+                  ))}
+                </CardContent>
+              ) : null}
             </Card>
           ) : null}
 
@@ -899,15 +1175,25 @@ export default function FoodScanner() {
                     <Button
                       type="button"
                       className="w-full"
-                      disabled={!calculatedNutrition || isAddingToDiary}
+                      disabled={
+                        !calculatedNutrition ||
+                        isAddingToDiary ||
+                        Boolean(addedDiaryKey && addedDiaryKey === currentDiaryKey)
+                      }
                       onClick={handleAddToDiary}
                     >
                       {isAddingToDiary ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : addedDiaryKey && addedDiaryKey === currentDiaryKey ? (
+                        <CheckCircle2 className="h-4 w-4" />
                       ) : (
                         <Plus className="h-4 w-4" />
                       )}
-                      {isAddingToDiary ? 'Adding...' : 'Add to Food Diary'}
+                      {isAddingToDiary
+                        ? 'Adding...'
+                        : addedDiaryKey && addedDiaryKey === currentDiaryKey
+                        ? `Added to ${selectedMeal}`
+                        : 'Add to Food Diary'}
                     </Button>
                   </div>
                 </div>

@@ -1,0 +1,243 @@
+{
+  "phase": "8.2",
+  "generated_at_utc": "2026-12-11T08:24:19.461964+00:00",
+  "baseline_reference": {
+    "model_filename": "food_classifier.keras",
+    "model_size_bytes": 26554508,
+    "test_images": 2197,
+    "num_classes": 23,
+    "metrics": {
+      "test_accuracy": 0.8143,
+      "top_1_accuracy": 0.8143,
+      "top_5_accuracy": 0.9809,
+      "macro_precision": 0.7197,
+      "macro_recall": 0.7841,
+      "macro_f1_score": 0.7404,
+      "weighted_precision": 0.8401,
+      "weighted_recall": 0.8143,
+      "weighted_f1_score": 0.8179
+    },
+    "reported_peak_local_rss_mb": 553.1,
+    "isolated_benchmark_keras_peak_rss_mb": 531.55
+  },
+  "sealed_artifact_verification": [
+    {
+      "filename": "food_classifier.keras",
+      "expected_size_bytes": 26554508,
+      "actual_size_bytes": 26554508,
+      "expected_sha256": "604061E41C49B2FF7823F94932D590EE111FE53406FF191AA8A62E6D4C0E2ABC",
+      "actual_sha256": "604061E41C49B2FF7823F94932D590EE111FE53406FF191AA8A62E6D4C0E2ABC",
+      "unchanged": true
+    },
+    {
+      "filename": "class_labels.json",
+      "expected_size_bytes": 272,
+      "actual_size_bytes": 272,
+      "expected_sha256": "D0F07493308DEF3A2727DB419B4E1398E7E4032B6B18F8894993A2BBA0971490",
+      "actual_sha256": "D0F07493308DEF3A2727DB419B4E1398E7E4032B6B18F8894993A2BBA0971490",
+      "unchanged": true
+    },
+    {
+      "filename": "class_names.json",
+      "expected_size_bytes": 272,
+      "actual_size_bytes": 272,
+      "expected_sha256": "D0F07493308DEF3A2727DB419B4E1398E7E4032B6B18F8894993A2BBA0971490",
+      "actual_sha256": "D0F07493308DEF3A2727DB419B4E1398E7E4032B6B18F8894993A2BBA0971490",
+      "unchanged": true
+    },
+    {
+      "filename": "model_metadata.json",
+      "expected_size_bytes": 5498,
+      "actual_size_bytes": 5498,
+      "expected_sha256": "365AA2D76024C43179C6847D81903D682C462CE2E5822455DEFD9247D010486D",
+      "actual_sha256": "365AA2D76024C43179C6847D81903D682C462CE2E5822455DEFD9247D010486D",
+      "unchanged": true
+    },
+    {
+      "filename": "model_config.json",
+      "expected_size_bytes": 437,
+      "actual_size_bytes": 437,
+      "expected_sha256": "5F6FD95849A8C8894B475C55058CDDAAAA2D18C11B5122690505BE404AA89F8C",
+      "actual_sha256": "5F6FD95849A8C8894B475C55058CDDAAAA2D18C11B5122690505BE404AA89F8C",
+      "unchanged": true
+    },
+    {
+      "filename": "training_history.json",
+      "expected_size_bytes": 2150,
+      "actual_size_bytes": 2150,
+      "expected_sha256": "BDB46A4C86D370854067BDCE8282EAE4F296D3228E9B1D10062473007ABC8BD9",
+      "actual_sha256": "BDB46A4C86D370854067BDCE8282EAE4F296D3228E9B1D10062473007ABC8BD9",
+      "unchanged": true
+    }
+  ],
+  "all_sealed_artifacts_unchanged": true,
+  "conversion_summary": [
+    {
+      "key": "float32",
+      "label": "TFLite Float32",
+      "filename": "food_classifier_float32.tflite",
+      "path": "D:\\AI_Calorie_calculator\\ml\\optimization\\v1.0.0\\models\\food_classifier_float32.tflite",
+      "status": "success",
+      "conversion_time_seconds": 5.804,
+      "size_bytes": 10240164,
+      "size_mb": 9.7658,
+      "sha256": "E9175EAFF7C725924C53E8779DC7B13453B60CF830CEA2CF80636CA636F4C847",
+      "input_shape": [
+        1,
+        224,
+        224,
+        3
+      ],
+      "input_dtype": "float32",
+      "output_shape": [
+        1,
+        23
+      ],
+      "output_dtype": "float32",
+      "smoke_prob_sum": 1.0
+    },
+    {
+      "key": "float16",
+      "label": "TFLite Float16 Quantization",
+      "filename": "food_classifier_float16.tflite",
+      "path": "D:\\AI_Calorie_calculator\\ml\\optimization\\v1.0.0\\models\\food_classifier_float16.tflite",
+      "status": "success",
+      "conversion_time_seconds": 5.193,
+      "size_bytes": 5204728,
+      "size_mb": 4.9636,
+      "sha256": "82988CE28E685A773882BFA73DC726BF951C5C79D474FFBA66D1945413146D2D",
+      "input_shape": [
+        1,
+        224,
+        224,
+        3
+      ],
+      "input_dtype": "float32",
+      "output_shape": [
+        1,
+        23
+      ],
+      "output_dtype": "float32",
+      "smoke_prob_sum": 1.0
+    },
+    {
+      "key": "dynamic_range",
+      "label": "TFLite Dynamic-Range Quantization",
+      "filename": "food_classifier_dynamic_range.tflite",
+      "path": "D:\\AI_Calorie_calculator\\ml\\optimization\\v1.0.0\\models\\food_classifier_dynamic_range.tflite",
+      "status": "success",
+      "conversion_time_seconds": 5.122,
+      "size_bytes": 2884912,
+      "size_mb": 2.7513,
+      "sha256": "6FFE8FF0C56CB69D07FE4F8A53A325EDD2DB35D326A5F4579AAC35C2F56894A8",
+      "input_shape": [
+        1,
+        224,
+        224,
+        3
+      ],
+      "input_dtype": "float32",
+      "output_shape": [
+        1,
+        23
+      ],
+      "output_dtype": "float32",
+      "smoke_prob_sum": 1.0
+    }
+  ],
+  "acceptance_evaluation": [
+    {
+      "candidate_key": "float32",
+      "label": "TFLite Float32",
+      "filename": "food_classifier_float32.tflite",
+      "size_bytes": 10240164,
+      "top_1_accuracy": 0.8143,
+      "top_1_delta": 0.0,
+      "top_5_accuracy": 0.9809,
+      "top_5_delta": 0.0,
+      "macro_f1": 0.7404,
+      "weighted_f1": 0.8179,
+      "worst_per_class_f1_delta": 0.0,
+      "watched_weak_class_f1_deltas": {
+        "Curd Rice": 0.0,
+        "Fish": 0.0,
+        "Rice": 0.0,
+        "Upma": 0.0,
+        "Sambar": 0.0,
+        "Parotta": 0.0,
+        "Pongal": 0.0
+      },
+      "peak_rss_via_tf_mb": 410.55,
+      "peak_rss_via_litert_mb": 108.48,
+      "cold_startup_via_litert_sec": 0.7624,
+      "avg_warm_latency_via_litert_ms": 11.109,
+      "passes_under_512mb_with_litert": true,
+      "passes_under_450mb_safety_with_litert": true,
+      "recommended": false
+    },
+    {
+      "candidate_key": "float16",
+      "label": "TFLite Float16 Quantization",
+      "filename": "food_classifier_float16.tflite",
+      "size_bytes": 5204728,
+      "top_1_accuracy": 0.8138,
+      "top_1_delta": -0.0005,
+      "top_5_accuracy": 0.9809,
+      "top_5_delta": 0.0,
+      "macro_f1": 0.7423,
+      "weighted_f1": 0.8174,
+      "worst_per_class_f1_delta": -0.0054,
+      "watched_weak_class_f1_deltas": {
+        "Curd Rice": 0.0,
+        "Fish": 0.0,
+        "Rice": 0.0,
+        "Upma": 0.0,
+        "Sambar": 0.0073,
+        "Parotta": 0.0,
+        "Pongal": 0.0269
+      },
+      "peak_rss_via_tf_mb": 407.79,
+      "peak_rss_via_litert_mb": 103.16,
+      "cold_startup_via_litert_sec": 0.7158,
+      "avg_warm_latency_via_litert_ms": 9.981,
+      "passes_under_512mb_with_litert": true,
+      "passes_under_450mb_safety_with_litert": true,
+      "recommended": true
+    },
+    {
+      "candidate_key": "dynamic_range",
+      "label": "TFLite Dynamic-Range Quantization",
+      "filename": "food_classifier_dynamic_range.tflite",
+      "size_bytes": 2884912,
+      "top_1_accuracy": 0.8166,
+      "top_1_delta": 0.0023,
+      "top_5_accuracy": 0.9813,
+      "top_5_delta": 0.0004,
+      "macro_f1": 0.739,
+      "weighted_f1": 0.8197,
+      "worst_per_class_f1_delta": -0.0862,
+      "watched_weak_class_f1_deltas": {
+        "Curd Rice": -0.0862,
+        "Fish": 0.0219,
+        "Rice": 0.0144,
+        "Upma": 0.0102,
+        "Sambar": 0.0168,
+        "Parotta": 0.0207,
+        "Pongal": -0.0352
+      },
+      "peak_rss_via_tf_mb": 9999.0,
+      "peak_rss_via_litert_mb": 9999.0,
+      "cold_startup_via_litert_sec": null,
+      "avg_warm_latency_via_litert_ms": null,
+      "passes_under_512mb_with_litert": false,
+      "passes_under_450mb_safety_with_litert": false,
+      "recommended": false
+    }
+  ],
+  "recommendation": {
+    "recommended_candidate": "food_classifier_float16.tflite",
+    "recommended_runtime": "ai-edge-litert (without full tensorflow package in production)",
+    "rationale": "Float16 TFLite paired with standalone ai-edge-litert reduces isolated backend peak RSS from 531.55 MB (and 553.1 MB full-stack baseline) to 103.16 MB (~80.6% reduction), shrinks artifact size by 5.1x (25.32 MiB -> 4.96 MiB), achieves 9.98 ms warm single-image latency, preserves 98.09% Top-5 accuracy (0.00% delta), improves Macro F1 slightly (+0.0019 to 0.7423), and maintains 0.0000 or positive F1 delta on all 7 watched weak classes. Dynamic-range quantization (2.75 MiB) is rejected as primary candidate because it causes a -8.62% F1 drop on Curd Rice (0.3529 -> 0.2667) and -3.52% on Pongal while running 2.6x slower on CPU.",
+    "render_512mb_feasibility": "Feasible WITH ai-edge-litert (103.16 MB measured Windows isolated process Peak RSS, leaving >400 MB headroom under 512 MB for FastAPI, SQLAlchemy connection pools, and OpenCV portion estimation). NOT feasible with full TensorFlow + Keras (517-553 MB Peak RSS > 512 MB limit)."
+  }
+}

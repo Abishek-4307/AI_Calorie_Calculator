@@ -1,0 +1,83 @@
+{
+  "generated_at_utc": "2026-12-11T08:16:27.074645+00:00",
+  "tensorflow_version": "2.22.0",
+  "source_model": {
+    "filename": "food_classifier.keras",
+    "size_bytes": 26554508,
+    "sha256": "604061E41C49B2FF7823F94932D590EE111FE53406FF191AA8A62E6D4C0E2ABC"
+  },
+  "candidates": [
+    {
+      "key": "float32",
+      "label": "TFLite Float32",
+      "filename": "food_classifier_float32.tflite",
+      "path": "D:\\AI_Calorie_calculator\\ml\\optimization\\v1.0.0\\models\\food_classifier_float32.tflite",
+      "status": "success",
+      "conversion_time_seconds": 5.804,
+      "size_bytes": 10240164,
+      "size_mb": 9.7658,
+      "sha256": "E9175EAFF7C725924C53E8779DC7B13453B60CF830CEA2CF80636CA636F4C847",
+      "input_shape": [
+        1,
+        224,
+        224,
+        3
+      ],
+      "input_dtype": "float32",
+      "output_shape": [
+        1,
+        23
+      ],
+      "output_dtype": "float32",
+      "smoke_prob_sum": 1.0
+    },
+    {
+      "key": "float16",
+      "label": "TFLite Float16 Quantization",
+      "filename": "food_classifier_float16.tflite",
+      "path": "D:\\AI_Calorie_calculator\\ml\\optimization\\v1.0.0\\models\\food_classifier_float16.tflite",
+      "status": "success",
+      "conversion_time_seconds": 5.193,
+      "size_bytes": 5204728,
+      "size_mb": 4.9636,
+      "sha256": "82988CE28E685A773882BFA73DC726BF951C5C79D474FFBA66D1945413146D2D",
+      "input_shape": [
+        1,
+        224,
+        224,
+        3
+      ],
+      "input_dtype": "float32",
+      "output_shape": [
+        1,
+        23
+      ],
+      "output_dtype": "float32",
+      "smoke_prob_sum": 1.0
+    },
+    {
+      "key": "dynamic_range",
+      "label": "TFLite Dynamic-Range Quantization",
+      "filename": "food_classifier_dynamic_range.tflite",
+      "path": "D:\\AI_Calorie_calculator\\ml\\optimization\\v1.0.0\\models\\food_classifier_dynamic_range.tflite",
+      "status": "success",
+      "conversion_time_seconds": 5.122,
+      "size_bytes": 2884912,
+      "size_mb": 2.7513,
+      "sha256": "6FFE8FF0C56CB69D07FE4F8A53A325EDD2DB35D326A5F4579AAC35C2F56894A8",
+      "input_shape": [
+        1,
+        224,
+        224,
+        3
+      ],
+      "input_dtype": "float32",
+      "output_shape": [
+        1,
+        23
+      ],
+      "output_dtype": "float32",
+      "smoke_prob_sum": 1.0
+    }
+  ]
+}

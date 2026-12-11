@@ -1,0 +1,69 @@
+========================================================================
+NutriPulse Phase 4 - Independent Test-Set Evaluation Summary
+========================================================================
+Evaluated Model        : D:\AI_Calorie_calculator\ml\models\food_classifier.keras
+Model Version / Date   : NutriPulse-MobileNetV2-FoodClassifier | trained 2026-12-11T06:41:32.376506+00:00
+Trained TensorFlow     : 2.21.0 (Colab Tesla T4)
+Evaluation TensorFlow  : 2.22.0 (Windows 11)
+Model Size             : 25.32 MB (26,554,508 bytes)
+Test Dataset           : D:\AI_Calorie_calculator\ml\datasets\test
+Total Test Images      : 2197 across 23 classes
+
+--- Aggregate Metrics ---
+Test / Top-1 Accuracy  : 81.43% (0.8143)
+Top-5 Accuracy         : 98.09% (0.9809)
+Macro Precision        : 0.7197
+Macro Recall           : 0.7841
+Macro F1-Score         : 0.7404
+Weighted Precision     : 0.8401
+Weighted Recall        : 0.8143
+Weighted F1-Score      : 0.8179
+
+--- Latency & Loading Benchmarks ---
+Model Loading Time     : 0.7732 s
+Avg Single-Image Latency (batch=1) : 1011.15 ms/image
+Avg Batched Latency (batch=32)   : 11.883 ms/image
+
+--- Per-Class Breakdown ---
+Class            Precision     Recall   F1-Score   Support
+----------------------------------------------------------
+Apple               0.9655     1.0000     0.9825        84
+Banana              0.9892     0.9892     0.9892        93
+Biryani             0.7015     0.7581     0.7287        62
+Burger              0.8861     0.8805     0.8833       159
+Chapati             0.8571     0.7792     0.8163        77
+Chicken             0.9326     0.6247     0.7482       421
+Curd Rice           0.3750     0.3333     0.3529         9  [NOTE: only 9 test / 62 total images]
+Dosa                0.8148     0.9565     0.8800        92
+Egg                 0.7453     0.7792     0.7619       154
+Fish                0.3529     0.5714     0.4364        21
+Fried Rice          0.7778     0.8909     0.8305        55
+Idli                0.7875     0.8630     0.8235        73
+Orange              0.9889     0.9889     0.9889        90
+Parotta             0.5385     0.5185     0.5283        27
+Pizza               0.8200     0.9535     0.8817        43
+Pongal              0.6250     0.5357     0.5769        28
+Poori               0.7097     0.8462     0.7719        26
+Rice                0.3421     0.7879     0.4771        33
+Salad               0.8470     0.9116     0.8781       249
+Sambar              0.3800     0.8261     0.5205        23
+Sandwich            0.8907     0.8523     0.8711       325
+Upma                0.4615     0.5217     0.4898        23
+Vada                0.7647     0.8667     0.8125        30
+
+--- Top Misclassifications ---
+  True: Chicken      -> Predicted: Sambar       (25 images)
+  True: Chicken      -> Predicted: Rice         (20 images)
+  True: Chicken      -> Predicted: Egg          (19 images)
+  True: Chicken      -> Predicted: Salad        (15 images)
+  True: Chicken      -> Predicted: Biryani      (14 images)
+  True: Chicken      -> Predicted: Fish         (14 images)
+  True: Sandwich     -> Predicted: Burger       (14 images)
+  True: Chicken      -> Predicted: Sandwich     (13 images)
+  True: Burger       -> Predicted: Sandwich     (10 images)
+  True: Egg          -> Predicted: Dosa         (8 images)
+
+--- Data Quality Limitation Note ---
+Curd Rice contains only 62 clean images total (44 train / 9 val / 9 test).
+Its per-class metrics reflect small-sample variance and should be expanded with
+more verified Indian Curd Rice images before clinical/production reliance.

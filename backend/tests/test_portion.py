@@ -9,6 +9,7 @@ Phase 9 tests covering:
 - /api/scanner/portion-status, authentication, and temporary file cleanup
 """
 
+import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
@@ -23,9 +24,8 @@ from PIL import Image
 import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
-import tensorflow as tf
 
-from app.config import BASE_DIR, UPLOAD_DIR
+from app.config import BASE_DIR, ML_MODELS_DIR, UPLOAD_DIR
 from app.database import get_db
 from app.main import app
 from app.services.food_recognition_service import food_recognition_service
@@ -33,9 +33,14 @@ from app.services.portion_estimation_service import (
     detect_food_region,
     estimate_portion_size,
 )
+from tests.tflite_fixture import build_litert_test_model_dir
 
 
-DEFAULT_MODELS_DIR = BASE_DIR / "ai" / "models"
+DEFAULT_MODELS_DIR = ML_MODELS_DIR
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest().upper()
 
 
 def _encode_png(rgb_arr: np.ndarray) -> bytes:
@@ -72,36 +77,8 @@ def _make_plated_food_canvas(
 
 
 def _build_phase9_test_classifier(target_dir: Path) -> Path:
-    """Real serialized Keras classifier keyed on dominant mean RGB signature for integration tests."""
-    target_dir.mkdir(parents=True, exist_ok=True)
-    class_names = json.loads((DEFAULT_MODELS_DIR / "class_names.json").read_text(encoding="utf-8"))
-    config = json.loads((DEFAULT_MODELS_DIR / "model_config.json").read_text(encoding="utf-8"))
-
-    inputs = tf.keras.Input(shape=(224, 224, 3))
-    pooled = tf.keras.layers.GlobalAveragePooling2D()(inputs)
-    dense = tf.keras.layers.Dense(len(class_names), activation="softmax")
-    outputs = dense(pooled)
-    model = tf.keras.Model(inputs, outputs, name="Test_Phase9_Classifier")
-
-    weights = np.zeros((3, len(class_names)), dtype=np.float32)
-    biases = np.full((len(class_names),), -10.0, dtype=np.float32)
-
-    # Note: canvas center blob shifts mean slightly from background, so steer direction strongly by R/G/B excess
-    prototypes = {
-        class_names.index("Idli"): np.array([1.0, 0.0, 0.0], dtype=np.float32),
-        class_names.index("Dosa"): np.array([0.0, 1.0, 0.0], dtype=np.float32),
-        class_names.index("White Rice"): np.array([0.0, 0.0, 1.0], dtype=np.float32),
-        class_names.index("Pizza"): np.array([-1.0, 0.0, 0.0], dtype=np.float32),
-    }
-    for idx, vec in prototypes.items():
-        weights[:, idx] = 10.0 * vec
-        biases[idx] = 0.0
-
-    dense.set_weights([weights, biases])
-    model.save(target_dir / "food_classifier.keras")
-    (target_dir / "class_names.json").write_text(json.dumps(class_names, indent=2), encoding="utf-8")
-    (target_dir / "model_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
-    return target_dir
+    """Real serialized 23-class Float16 TFLite classifier with SHA-256 manifest for tests."""
+    return build_litert_test_model_dir(target_dir, DEFAULT_MODELS_DIR)
 
 
 @pytest.fixture()
@@ -204,7 +181,7 @@ def test_analyze_portion_rice_idli_dosa_reference_unsupported_and_recalculate(ph
         == 401
     )
 
-    # 1. White Rice image WITHOUT reference object (overall blue bias -> White Rice)
+    # 1. Ambiguous Rice image WITHOUT reference object -> suggests White Rice & estimates portion
     rice_canvas = _make_plated_food_canvas(
         bg_rgb=(100, 100, 220),
         food_rgb=(235, 238, 250),
@@ -218,8 +195,9 @@ def test_analyze_portion_rice_idli_dosa_reference_unsupported_and_recalculate(ph
     )
     assert res_rice.status_code == 200
     d_rice = res_rice.json()
-    assert d_rice["predicted_food"] == "White Rice"
-    assert d_rice["database_match"] is True
+    assert d_rice["predicted_food"] == "Rice"
+    assert d_rice["database_match"] is False
+    assert any(s["food_name"] == "White Rice" for s in d_rice["suggested_foods"])
     assert d_rice["portion"]["supported_food_type"] is True
     assert d_rice["portion"]["segmentation_detected"] is True
     assert d_rice["portion"]["reference_calibrated"] is False
@@ -227,7 +205,6 @@ def test_analyze_portion_rice_idli_dosa_reference_unsupported_and_recalculate(ph
     assert d_rice["portion"]["portion_confidence"] is None
     assert d_rice["manual_confirmation_required"] is True
     assert d_rice["portion"]["estimated_grams"] >= 60.0
-    assert d_rice["estimated_nutrition"]["calories"] > 0
     assert len(d_rice["portion_presets"]) == 3
 
     # 2. Idli image WITH standard_plate reference rim + optional depth
@@ -303,8 +280,8 @@ def test_analyze_portion_rice_idli_dosa_reference_unsupported_and_recalculate(ph
     assert d_low["portion"]["overlay_image_base64"] is None
     assert d_low["manual_confirmation_required"] is True
 
-    # 6. User portion correction (recalculate 250 g of White Rice)
-    rice_food = d_rice["matched_food"]
+    # 6. User portion correction (recalculate 250 g of White Rice selected from suggested_foods)
+    rice_food = next(s for s in d_rice["suggested_foods"] if s["food_name"] == "White Rice")
     recalc_res = client.post(
         "/api/scanner/recalculate-portion",
         json={

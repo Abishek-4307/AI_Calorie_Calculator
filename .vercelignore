@@ -1,0 +1,24 @@
+# Exclude ML workspace, datasets, training scripts, checkpoints, and backups from Vercel builds
+ml/
+datasets/
+raw_downloads/
+backups/
+*.keras
+*.tflite
+*.h5
+
+# Exclude FastAPI backend, Python virtual environments, and caches
+backend/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Exclude local dependencies and database artifacts (Vercel installs fresh deps via npm)
+node_modules/
+*.dump
+*.sql
+*.db
+.env
+backend/.env

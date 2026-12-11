@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Camera, ImagePlus, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { AlertCircle, Camera, ImagePlus, Loader2, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
@@ -8,6 +8,23 @@ const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
 const ALLOWED_IMAGE_EXT_RE = /\.(jpe?g|png|webp)$/i
 
+function mapCameraError(err) {
+  const name = err?.name || ''
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Camera permission was denied. Please allow camera access in your browser settings or upload an image.'
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No camera device was detected on this device. Please upload an image instead.'
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Your camera is currently in use by another application. Close other camera apps or upload an image.'
+  }
+  if (name === 'SecurityError') {
+    return 'Camera access requires a secure HTTPS or localhost connection.'
+  }
+  return 'Unable to access camera. Please allow permission or upload an image.'
+}
+
 export function ImageUploader({
   imagePreview,
   onImageSelect,
@@ -15,6 +32,7 @@ export function ImageUploader({
   onAnalyze,
   isAnalyzing = false,
   uploadProgress = 0,
+  analyzeDisabled = false,
 }) {
   const fileInputRef = useRef(null)
   const videoRef = useRef(null)
@@ -22,6 +40,8 @@ export function ImageUploader({
 
   const [isDragging, setIsDragging] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
+  const [capturedFromCamera, setCapturedFromCamera] = useState(false)
+  const [uploaderError, setUploaderError] = useState('')
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -41,19 +61,39 @@ export function ImageUploader({
 
   const processFile = (file) => {
     if (!file) return
+    setUploaderError('')
+
+    if (file.size === 0) {
+      const msg = 'The selected file is empty (0 bytes). Please choose a valid meal image.'
+      setUploaderError(msg)
+      toast.error(msg)
+      return
+    }
+
     const typeOk =
       ALLOWED_IMAGE_TYPES.includes((file.type || '').toLowerCase()) ||
       ALLOWED_IMAGE_EXT_RE.test(file.name || '')
     if (!typeOk) {
-      toast.error('Unsupported file format. Please upload a JPG, JPEG, PNG, or WEBP image.')
+      const msg = 'Unsupported file format. Please upload a JPG, JPEG, PNG, or WEBP image.'
+      setUploaderError(msg)
+      toast.error(msg)
       return
     }
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      toast.error('Image exceeds the 5 MB limit. Please select a smaller file.')
+      const msg = 'Image exceeds the 5 MB limit. Please select a smaller file.'
+      setUploaderError(msg)
+      toast.error(msg)
       return
     }
+
     const reader = new FileReader()
+    reader.onerror = () => {
+      const msg = 'Failed to read the selected image file. Please try another file.'
+      setUploaderError(msg)
+      toast.error(msg)
+    }
     reader.onload = () => {
+      setCapturedFromCamera(false)
       onImageSelect(reader.result, file)
     }
     reader.readAsDataURL(file)
@@ -68,18 +108,24 @@ export function ImageUploader({
   const handleDrop = (e) => {
     e.preventDefault()
     setIsDragging(false)
+    if (isAnalyzing) return
     const file = e.dataTransfer.files?.[0]
     processFile(file)
   }
 
   const handleOpenCamera = async () => {
+    if (isAnalyzing) return
+    setUploaderError('')
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      toast.error('Camera access is not supported in this browser.')
+      const msg = 'Camera access is not supported in this browser. Please upload an image instead.'
+      setUploaderError(msg)
+      toast.error(msg)
       return
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
       })
       streamRef.current = stream
       setCameraOpen(true)
@@ -88,27 +134,58 @@ export function ImageUploader({
           videoRef.current.srcObject = stream
         }
       }, 60)
-    } catch {
-      toast.error('Unable to access camera. Please allow permission or upload an image.')
+    } catch (err) {
+      const msg = mapCameraError(err)
+      setUploaderError(msg)
+      toast.error(msg)
     }
   }
 
   const handleCapturePhoto = () => {
     const video = videoRef.current
-    if (!video) return
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      const msg = 'Camera feed is still initializing. Please wait a moment and try again.'
+      setUploaderError(msg)
+      toast.error(msg)
+      return
+    }
     const canvas = document.createElement('canvas')
-    canvas.width = video.videoWidth || 640
-    canvas.height = video.videoHeight || 480
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
     const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      const msg = 'Unable to capture photo from camera feed.'
+      setUploaderError(msg)
+      toast.error(msg)
+      return
+    }
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
     const dataUrl = canvas.toDataURL('image/png')
     canvas.toBlob((blob) => {
-      const capturedFile = blob
-        ? new File([blob], `camera-capture-${Date.now()}.png`, { type: 'image/png' })
-        : null
+      if (!blob || blob.size === 0) {
+        const msg = 'Captured photo was empty. Please retake the photo.'
+        setUploaderError(msg)
+        toast.error(msg)
+        return
+      }
+      if (blob.size > MAX_FILE_SIZE_BYTES) {
+        const msg = 'Captured image exceeds the 5 MB limit. Try moving slightly back or upload a compressed file.'
+        setUploaderError(msg)
+        toast.error(msg)
+        return
+      }
+      const capturedFile = new File([blob], `camera-capture-${Date.now()}.png`, { type: 'image/png' })
       stopCamera()
+      setUploaderError('')
+      setCapturedFromCamera(true)
       onImageSelect(dataUrl, capturedFile)
     }, 'image/png')
+  }
+
+  const handleRemove = () => {
+    setUploaderError('')
+    setCapturedFromCamera(false)
+    onRemoveImage()
   }
 
   return (
@@ -151,22 +228,39 @@ export function ImageUploader({
             <Button
               type="button"
               variant="outline"
-              onClick={onRemoveImage}
+              onClick={handleRemove}
+              disabled={isAnalyzing}
               className="text-red-600 hover:bg-red-50 hover:text-red-700"
             >
               <Trash2 className="h-4 w-4" />
               Remove Image
             </Button>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {capturedFromCamera ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleOpenCamera}
+                  disabled={isAnalyzing}
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Retake Photo
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => fileInputRef.current?.click()}
+                disabled={isAnalyzing}
               >
                 <Upload className="h-4 w-4" />
                 Replace
               </Button>
-              <Button type="button" onClick={onAnalyze} disabled={isAnalyzing}>
+              <Button
+                type="button"
+                onClick={onAnalyze}
+                disabled={isAnalyzing || analyzeDisabled}
+              >
                 {isAnalyzing ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
@@ -241,6 +335,16 @@ export function ImageUploader({
         onChange={handleFileChange}
         className="hidden"
       />
+
+      {uploaderError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+          <p className="leading-relaxed">{uploaderError}</p>
+        </div>
+      ) : null}
     </div>
   )
 }

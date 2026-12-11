@@ -39,6 +39,9 @@ function resolveCsrfToken() {
 }
 
 function extractErrorMessage(error) {
+  if (error.code === 'ECONNABORTED') {
+    return 'The request timed out while waiting for the NutriPulse server. Please try again.'
+  }
   if (!error.response) {
     return 'Unable to reach the NutriPulse API server. Please check your connection and try again.'
   }
@@ -58,6 +61,7 @@ function extractErrorMessage(error) {
 const http = axios.create({
   baseURL: API_BASE_URL,
   withCredentials: true,
+  timeout: 30000,
 })
 
 http.interceptors.request.use((config) => {
@@ -76,6 +80,10 @@ http.interceptors.response.use(
   (error) => {
     const normalized = new Error(extractErrorMessage(error))
     normalized.status = error.response?.status
+    normalized.code = error.code
+    normalized.isTimeout = error.code === 'ECONNABORTED'
+    normalized.isNetworkError = !error.response && error.code !== 'ECONNABORTED'
+    normalized.detail = error.response?.data?.detail
     return Promise.reject(normalized)
   }
 )
@@ -218,6 +226,7 @@ export const api = {
     const formData = new FormData()
     formData.append('file', file)
     return http.post('/api/scanner/predict', formData, {
+      timeout: 45000,
       onUploadProgress: (progressEvent) => {
         if (!onUploadProgress || !progressEvent.total) return
         const pct = Math.min(100, Math.round((progressEvent.loaded * 100) / progressEvent.total))
@@ -245,6 +254,7 @@ export const api = {
       formData.append('confirmed_food_name', options.confirmed_food_name)
     }
     return http.post('/api/scanner/analyze-portion', formData, {
+      timeout: 45000,
       onUploadProgress: (progressEvent) => {
         if (!onUploadProgress || !progressEvent.total) return
         const pct = Math.min(100, Math.round((progressEvent.loaded * 100) / progressEvent.total))

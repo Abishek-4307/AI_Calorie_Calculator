@@ -1,0 +1,66 @@
+name: Linux 512 MB Container Verification
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "backend/**"
+      - ".github/workflows/linux-512mb-verification.yml"
+
+jobs:
+  verify-linux-512mb:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Python 3.12 LiteRT runtime image (minimal backend context, TF-free)
+        run: |
+          docker build -t nutripulse-backend-ci -f - backend <<'EOF'
+          FROM python:3.12-slim
+          WORKDIR /app
+          COPY requirements.txt requirements.txt
+          RUN pip install --no-cache-dir -r requirements.txt
+          EOF
+
+      - name: Verify strict 512 MB container execution, real Supabase download & backend suite
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_MODEL_BUCKET: ml-models
+          SUPABASE_MODEL_PREFIX: v1.0.0
+          MALLOC_ARENA_MAX: "2"
+        run: |
+          docker run --rm \
+            --memory=512m \
+            --memory-swap=512m \
+            -v "$PWD":/workspace \
+            -w /workspace \
+            -e SUPABASE_URL \
+            -e SUPABASE_SERVICE_ROLE_KEY \
+            -e SUPABASE_MODEL_BUCKET \
+            -e SUPABASE_MODEL_PREFIX \
+            -e MALLOC_ARENA_MAX \
+            nutripulse-backend-ci \
+            bash -lc '
+              set -euo pipefail
+              if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+                echo "FAIL: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY secrets are required (fixture fallback cannot satisfy real Supabase verification)." >&2
+                exit 1
+              fi
+
+              python -c "import ai_edge_litert, sys; assert sys.version_info[:2] == (3, 12)"
+
+              export DATABASE_URL="sqlite:////tmp/ci_pytest_default.db"
+              export JWT_SECRET_KEY="ci-isolated-test-jwt-secret-at-least-32-chars"
+              export ENVIRONMENT="development"
+              export ML_MODELS_DIR="/tmp/nutripulse_models/v1.0.0"
+
+              # 1. Verify end-to-end Supabase download, SHA-256 checksums, LiteRT load, predict, portion, 25 repeats, and cgroup <= 512 MB
+              python backend/scripts/verify_supabase_and_linux.py --require-supabase --require-linux-512mb-cgroup --repeats 25
+
+              # 2. Populate ML_MODELS_DIR cache once for pytest integration suite and run full backend test suite
+              python -c "import sys; sys.path.insert(0, \"backend\"); from app.services.model_storage_service import model_storage_service; r = model_storage_service.ensure_model_artifacts(); assert r[\"ready\"] is True"
+              cd backend
+              pytest tests -q
+            '
