@@ -55,12 +55,15 @@ jobs:
               export JWT_SECRET_KEY="ci-isolated-test-jwt-secret-at-least-32-chars"
               export ENVIRONMENT="development"
               export ML_MODELS_DIR="/tmp/nutripulse_models/v1.0.0"
+              export PYTHONPATH="/workspace/backend"
+
+              python -c "import app, ai; print(app.__name__, ai.__name__)"
 
               # 1. Verify end-to-end Supabase download, SHA-256 checksums, LiteRT load, predict, portion, 25 repeats, and cgroup <= 512 MB
               python backend/scripts/verify_supabase_and_linux.py --require-supabase --require-linux-512mb-cgroup --repeats 25
 
               # 2. Populate ML_MODELS_DIR cache once for pytest integration suite and run full backend test suite
-              python -c "import sys; sys.path.insert(0, \"backend\"); from app.services.model_storage_service import model_storage_service; r = model_storage_service.ensure_model_artifacts(); assert r[\"ready\"] is True"
-              cd backend
-              pytest tests -q
+              python -c "from app.services.model_storage_service import model_storage_service; r = model_storage_service.ensure_model_artifacts(); assert r[\"ready\"] is True"
+              cd /workspace/backend
+              python -m pytest tests -q
             '
