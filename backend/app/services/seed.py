@@ -50,6 +50,16 @@ def seed_foods(db: Session) -> int:
             for field, value in item.items():
                 setattr(existing, field, value)
             updated += 1
+        elif (
+            existing.serving_unit != item["serving_unit"]
+            or existing.unit_type != item["unit_type"]
+            or existing.reference_quantity != item["reference_quantity"]
+        ):
+            # Sync unit-based manual food metadata without overwriting nutrition values
+            existing.serving_unit = item["serving_unit"]
+            existing.unit_type = item["unit_type"]
+            existing.reference_quantity = item["reference_quantity"]
+            updated += 1
 
     if added or updated:
         db.commit()

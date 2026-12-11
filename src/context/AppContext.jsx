@@ -8,6 +8,7 @@ import {
 import { SAMPLE_FOODS } from '@/data/sampleFoods'
 import { useAuth } from '@/context/AuthContext'
 import { api } from '@/services/api'
+import { formatUnitDisplay } from '@/utils/foodUnits'
 
 const AppContext = createContext(null)
 
@@ -28,6 +29,11 @@ function emptyMealMap() {
 
 function mapDiaryEntry(entry) {
   const grams = Number(entry.quantity_grams) || 100
+  const unitName = entry.unit_name || 'grams'
+  const unitQuantity =
+    entry.unit_quantity != null ? Number(entry.unit_quantity) : Math.round(grams * 10) / 10
+  const formattedQty =
+    entry.serving_size_snapshot || formatUnitDisplay(unitQuantity, unitName, grams)
   return {
     id: entry.entry_id,
     entry_id: entry.entry_id,
@@ -36,8 +42,10 @@ function mapDiaryEntry(entry) {
     name: entry.food_name_snapshot,
     quantityValue: Number(entry.quantity) || 1,
     quantityGrams: Math.round(grams * 10) / 10,
+    unitQuantity,
+    unitName,
     servingSize: entry.serving_size_snapshot,
-    quantity: `${Math.round(grams * 10) / 10} g`,
+    quantity: formattedQty,
     calories: Math.round((Number(entry.total_calories) || 0) * 10) / 10,
     protein: Math.round((Number(entry.total_protein) || 0) * 10) / 10,
     carbs: Math.round((Number(entry.total_carbohydrates) || 0) * 10) / 10,
@@ -223,6 +231,8 @@ export function AppProvider({ children }) {
   const addFoodToMeal = async (mealName, foodItem) => {
     const targetMeal = MEAL_SECTIONS.includes(mealName) ? mealName : 'Breakfast'
     const qtyGrams = Number(foodItem.quantity_grams ?? foodItem.quantityGrams)
+    const unitQty = Number(foodItem.unit_quantity ?? foodItem.unitQuantity)
+    const unitName = foodItem.unit_name || foodItem.unitName
     const qtyMultiplier = Number(foodItem.quantityMultiplier) || 1
     let entrySource = foodItem.source || 'manual_search'
 
@@ -235,7 +245,10 @@ export function AppProvider({ children }) {
         category: foodItem.category || 'Custom',
         serving_size: foodItem.quantity || foodItem.serving || `${defaultGrams} g`,
         default_serving_size: defaultGrams,
-        default_serving_unit: `${defaultGrams} g`,
+        default_serving_unit: foodItem.quantity || `${defaultGrams} g`,
+        serving_unit: unitName || 'grams',
+        unit_type: foodItem.unit_type || 'weight',
+        reference_quantity: unitQty > 0 ? unitQty : defaultGrams,
         calories: Number(foodItem.calories) || 0,
         protein: Number(foodItem.protein) || 0,
         carbohydrates: Number(foodItem.carbs) || 0,
@@ -254,7 +267,14 @@ export function AppProvider({ children }) {
     }
     if (qtyGrams > 0) {
       payload.quantity_grams = qtyGrams
-    } else {
+    }
+    if (unitQty > 0) {
+      payload.unit_quantity = unitQty
+    }
+    if (unitName) {
+      payload.unit_name = unitName
+    }
+    if (!payload.quantity_grams && !payload.unit_quantity) {
       payload.quantity = qtyMultiplier
     }
 
@@ -267,7 +287,10 @@ export function AppProvider({ children }) {
     const nextMeal = updatedFields.meal_type || mealName
     const payload = { meal_type: nextMeal }
 
-    if (updatedFields.quantity_grams !== undefined && Number(updatedFields.quantity_grams) > 0) {
+    if (updatedFields.unit_quantity !== undefined && Number(updatedFields.unit_quantity) > 0) {
+      payload.unit_quantity = Number(updatedFields.unit_quantity)
+      if (updatedFields.unit_name) payload.unit_name = updatedFields.unit_name
+    } else if (updatedFields.quantity_grams !== undefined && Number(updatedFields.quantity_grams) > 0) {
       payload.quantity_grams = Number(updatedFields.quantity_grams)
     } else if (updatedFields.quantityValue !== undefined || updatedFields.quantity !== undefined) {
       payload.quantity = Number(updatedFields.quantityValue ?? updatedFields.quantity) || 1

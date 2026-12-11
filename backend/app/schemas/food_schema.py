@@ -8,6 +8,8 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 class ServingOptionSchema(BaseModel):
     label: str
     grams: float
+    unit_name: str | None = None
+    unit_quantity: float | None = None
 
 
 class FoodCreateRequest(BaseModel):
@@ -32,6 +34,9 @@ class FoodCreateRequest(BaseModel):
     fiber_per_100g: float | None = Field(default=None, ge=0, le=200)
     default_serving_size: float = Field(default=100.0, gt=0, le=2000)
     default_serving_unit: str | None = Field(default=None, max_length=60)
+    serving_unit: str | None = Field(default=None, max_length=30)
+    unit_type: Literal["count", "weight", "volume"] | None = Field(default=None)
+    reference_quantity: float | None = Field(default=None, gt=0, le=2000)
     is_vegetarian: bool = Field(default=True)
     preparation_method: str | None = Field(default=None, max_length=140)
 
@@ -58,6 +63,9 @@ class FoodUpdateRequest(BaseModel):
     carbohydrates: float | None = Field(default=None, ge=0, le=500)
     fat: float | None = Field(default=None, ge=0, le=500)
     fiber: float | None = Field(default=None, ge=0, le=200)
+    serving_unit: str | None = Field(default=None, max_length=30)
+    unit_type: Literal["count", "weight", "volume"] | None = Field(default=None)
+    reference_quantity: float | None = Field(default=None, gt=0, le=2000)
 
 
 class FoodItemResponse(BaseModel):
@@ -79,6 +87,10 @@ class FoodItemResponse(BaseModel):
     fiber_per_100g: float
     default_serving_size: float
     default_serving_unit: str
+    serving_unit: str = "grams"
+    unit_type: Literal["count", "weight", "volume"] = "weight"
+    reference_quantity: float = 100.0
+    grams_per_unit: float = 1.0
     serving_options: list[ServingOptionSchema] = []
     is_vegetarian: bool = True
     preparation_method: str | None = None
@@ -98,19 +110,20 @@ class FoodListResponse(BaseModel):
 class FoodCalculateRequest(BaseModel):
     food_id: int = Field(..., gt=0, description="Food ID to calculate nutrition for")
     quantity_grams: float | None = Field(default=None, gt=0, le=5000, description="Custom quantity in grams")
+    unit_quantity: float | None = Field(default=None, gt=0, le=5000, description="Quantity in food's natural unit")
     servings: float | None = Field(default=None, gt=0, le=50, description="Number of servings")
     serving_grams: float | None = Field(default=None, gt=0, le=2000, description="Grams per selected serving")
 
     @model_validator(mode="after")
     def validate_quantity_input(self):
-        if self.quantity_grams is None:
+        if self.quantity_grams is None and self.unit_quantity is None:
             if self.servings is not None and self.serving_grams is not None:
                 computed = self.servings * self.serving_grams
                 if computed <= 0 or computed > 5000:
                     raise ValueError("Computed quantity must be between 1 g and 5,000 g.")
                 self.quantity_grams = round(computed, 2)
             else:
-                raise ValueError("Provide quantity_grams, or both servings and serving_grams.")
+                raise ValueError("Provide quantity_grams, unit_quantity, or both servings and serving_grams.")
         return self
 
 
@@ -119,6 +132,9 @@ class FoodCalculateResponse(BaseModel):
     food_name: str
     category: str
     quantity_grams: float
+    unit_quantity: float | None = None
+    serving_unit: str = "grams"
+    unit_type: Literal["count", "weight", "volume"] = "weight"
     calories: float
     protein: float
     carbohydrates: float

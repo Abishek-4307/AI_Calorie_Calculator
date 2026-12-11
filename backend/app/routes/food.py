@@ -21,14 +21,58 @@ from app.schemas.food_schema import (
     ServingOptionSchema,
 )
 from app.services.auth_context import get_current_user, get_optional_user
+from app.services.food_dataset import FOOD_DATASET_100_PLUS
 from app.services.seed import seed_foods
+from app.services.unit_utils import compute_grams_per_unit, infer_unit_defaults
 
 router = APIRouter(prefix="/api/foods", tags=["Food Database"])
 
+_DAIRY_FOOD_NAMES = (
+    "milk",
+    "toned milk",
+    "curd",
+    "buttermilk",
+    "paneer",
+    "low-fat paneer",
+    "greek yogurt",
+    "sweet lassi",
+    "mango lassi",
+    "badam milk",
+)
+
+_BREAKFAST_FOOD_NAMES = (
+    "idli",
+    "dosa",
+    "masala dosa",
+    "plain dosa",
+    "rava dosa",
+    "uttapam",
+    "pongal",
+    "upma",
+    "appam",
+    "puttu",
+    "set dosa",
+    "pesarattu",
+    "medu vada",
+    "poha",
+    "boiled egg",
+    "omelette",
+    "egg bhurji",
+    "oats",
+    "rolled oats",
+    "bread",
+    "whole wheat toast",
+)
+
+_FOOD_SEED_SYNCED = False
+
 
 def _ensure_foods_seeded(db: Session) -> None:
-    if db.scalar(select(func.count(Food.food_id))) < 100:
+    global _FOOD_SEED_SYNCED
+    total_count = db.scalar(select(func.count(Food.food_id))) or 0
+    if not _FOOD_SEED_SYNCED or total_count < len(FOOD_DATASET_100_PLUS):
         seed_foods(db)
+        _FOOD_SEED_SYNCED = True
 
 
 def _user_favorite_ids(db: Session, user: User | None) -> set[int]:
@@ -58,6 +102,11 @@ def _serialize_food(food: Food, fav_ids: set[int]) -> FoodItemResponse:
             ServingOptionSchema(label="200 g", grams=200.0),
         ]
 
+    serving_unit = getattr(food, "serving_unit", None) or "grams"
+    unit_type = getattr(food, "unit_type", None) or "weight"
+    reference_quantity = float(getattr(food, "reference_quantity", None) or food.default_serving_size or 100.0)
+    grams_per_unit = compute_grams_per_unit(food.default_serving_size, reference_quantity, unit_type)
+
     return FoodItemResponse(
         food_id=food.food_id,
         food_name=food.food_name,
@@ -75,6 +124,10 @@ def _serialize_food(food: Food, fav_ids: set[int]) -> FoodItemResponse:
         fiber_per_100g=food.fiber_per_100g,
         default_serving_size=food.default_serving_size,
         default_serving_unit=food.default_serving_unit,
+        serving_unit=serving_unit,
+        unit_type=unit_type,
+        reference_quantity=reference_quantity,
+        grams_per_unit=grams_per_unit,
         serving_options=serving_options,
         is_vegetarian=food.is_vegetarian,
         preparation_method=food.preparation_method,
@@ -105,6 +158,29 @@ def _paginated_food_response(
     )
 
 
+def _apply_category_filter(stmt, category: str | None):
+    if not category or category.strip().lower() == "all":
+        return stmt
+    key = category.strip().lower()
+    if key == "dairy":
+        return stmt.where(
+            or_(
+                func.lower(Food.category) == "dairy",
+                func.lower(Food.food_name).in_(_DAIRY_FOOD_NAMES),
+            )
+        )
+    if key in ("non-vegetarian", "non-veg", "non vegetarian"):
+        return stmt.where(Food.is_vegetarian.is_(False))
+    if key == "breakfast":
+        return stmt.where(
+            or_(
+                func.lower(Food.category) == "breakfast",
+                func.lower(Food.food_name).in_(_BREAKFAST_FOOD_NAMES),
+            )
+        )
+    return stmt.where(func.lower(Food.category) == key)
+
+
 @router.get(
     "",
     response_model=FoodListResponse,
@@ -121,10 +197,7 @@ def list_foods(
     db: Session = Depends(get_db),
 ):
     _ensure_foods_seeded(db)
-    stmt = select(Food)
-
-    if category and category.lower() != "all":
-        stmt = stmt.where(func.lower(Food.category) == category.strip().lower())
+    stmt = _apply_category_filter(select(Food), category)
 
     if search and search.strip():
         pattern = f"%{search.strip()}%"
@@ -203,7 +276,7 @@ def get_foods_by_category(
     db: Session = Depends(get_db),
 ):
     _ensure_foods_seeded(db)
-    stmt = select(Food).where(func.lower(Food.category) == category.strip().lower())
+    stmt = _apply_category_filter(select(Food), category)
     return _paginated_food_response(db, stmt, page, page_size, current_user)
 
 
@@ -225,7 +298,27 @@ def calculate_food_nutrition(
             detail=f"Food item with id {payload.food_id} was not found.",
         )
 
-    grams = float(payload.quantity_grams)
+    serving_unit = getattr(food, "serving_unit", None) or "grams"
+    unit_type = getattr(food, "unit_type", None) or "weight"
+    reference_quantity = float(getattr(food, "reference_quantity", None) or food.default_serving_size or 100.0)
+    grams_per_unit = compute_grams_per_unit(food.default_serving_size, reference_quantity, unit_type)
+
+    if payload.quantity_grams is not None:
+        grams = float(payload.quantity_grams)
+        unit_qty = (
+            float(payload.unit_quantity)
+            if payload.unit_quantity is not None
+            else round(grams / grams_per_unit, 2)
+        )
+    else:
+        unit_qty = float(payload.unit_quantity)
+        grams = round(unit_qty * grams_per_unit, 2)
+        if grams <= 0 or grams > 5000:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Computed weight must be greater than 0 g and at most 5,000 g.",
+            )
+
     factor = grams / 100.0
 
     return FoodCalculateResponse(
@@ -233,6 +326,9 @@ def calculate_food_nutrition(
         food_name=food.food_name,
         category=food.category,
         quantity_grams=round(grams, 1),
+        unit_quantity=round(unit_qty, 2),
+        serving_unit=serving_unit,
+        unit_type=unit_type,
         calories=round(food.calories_per_100g * factor, 1),
         protein=round(food.protein_per_100g * factor, 1),
         carbohydrates=round(food.carbohydrates_per_100g * factor, 1),
@@ -391,6 +487,13 @@ def create_food(
         else round(payload.fiber * scale, 1)
     )
     data["default_serving_unit"] = payload.default_serving_unit or payload.serving_size
+    inferred_unit, inferred_type, inferred_ref = infer_unit_defaults(
+        data["default_serving_unit"],
+        serving_g,
+    )
+    data["serving_unit"] = payload.serving_unit or inferred_unit
+    data["unit_type"] = payload.unit_type or inferred_type
+    data["reference_quantity"] = payload.reference_quantity or inferred_ref
 
     food = Food(**data)
     db.add(food)

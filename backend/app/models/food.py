@@ -29,6 +29,8 @@ class Food(Base):
         CheckConstraint("fiber >= 0", name="ck_food_fiber_nonneg"),
         CheckConstraint("calories_per_100g >= 0", name="ck_food_cal100_nonneg"),
         CheckConstraint("default_serving_size > 0", name="ck_food_serving_pos"),
+        CheckConstraint("unit_type IN ('count', 'weight', 'volume')", name="ck_food_unit_type"),
+        CheckConstraint("reference_quantity > 0", name="ck_food_ref_qty_pos"),
     )
 
     food_id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -51,6 +53,9 @@ class Food(Base):
     fiber_per_100g: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     default_serving_size: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
     default_serving_unit: Mapped[str] = mapped_column(String(60), nullable=False, default="100 g")
+    serving_unit: Mapped[str] = mapped_column(String(30), nullable=False, default="grams")
+    unit_type: Mapped[str] = mapped_column(String(20), nullable=False, default="weight")
+    reference_quantity: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
     serving_options_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_vegetarian: Mapped[bool] = mapped_column(
         Boolean,

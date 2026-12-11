@@ -168,19 +168,25 @@ export default function FoodDiary() {
   const handleSaveEdit = async (e) => {
     e.preventDefault()
     if (!editingEntry || isUpdating) return
-    const grams = Number(editingEntry.quantityGramsInput)
-    if (!Number.isFinite(grams) || grams <= 0 || grams > 5000) {
-      toast.error('Please enter a valid weight in grams (1 to 5000 g).')
+    const unitQty = Number(editingEntry.unitQuantityInput)
+    const unitName = editingEntry.unitName || 'grams'
+    if (!Number.isFinite(unitQty) || unitQty <= 0 || unitQty > 5000) {
+      toast.error(`Please enter a valid quantity in ${unitName} (greater than 0).`)
       return
     }
 
     setIsUpdating(true)
     try {
-      await updateFoodInMeal(editingEntry.mealName, editingEntry.id, {
+      const updatePayload = {
         meal_type: editingEntry.nextMeal,
-        quantity_grams: grams,
-      })
-      toast.success(`Updated "${editingEntry.name}" (${grams} g)`)
+        unit_quantity: unitQty,
+        unit_name: unitName,
+      }
+      if (unitName === 'grams' || unitName === 'g') {
+        updatePayload.quantity_grams = unitQty
+      }
+      await updateFoodInMeal(editingEntry.mealName, editingEntry.id, updatePayload)
+      toast.success(`Updated "${editingEntry.name}" (${unitQty} ${unitName})`)
       setEditingEntry(null)
     } catch (err) {
       toast.error(err?.response?.data?.detail || err.message || 'Unable to update diary entry.')
@@ -486,7 +492,10 @@ export default function FoodDiary() {
                                         ...item,
                                         mealName,
                                         nextMeal: mealName,
-                                        quantityGramsInput: String(item.quantityGrams || 100),
+                                        unitName: item.unitName || 'grams',
+                                        unitQuantityInput: String(
+                                          item.unitQuantity ?? item.quantityGrams ?? 100
+                                        ),
                                       })
                                     }
                                   >
@@ -623,8 +632,8 @@ export default function FoodDiary() {
           <DialogHeader>
             <DialogTitle>Edit Diary Entry</DialogTitle>
             <DialogDescription>
-              Update weight in grams or meal category for {editingEntry?.name}. Nutritional totals
-              recalculate from stored snapshots.
+              Update quantity ({editingEntry?.unitName || 'grams'}) or meal category for{' '}
+              {editingEntry?.name}. Nutritional totals recalculate from stored snapshots.
             </DialogDescription>
           </DialogHeader>
 
@@ -646,16 +655,26 @@ export default function FoodDiary() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="edit-food-grams">Quantity (grams)</Label>
+                <Label htmlFor="edit-food-qty">
+                  Quantity ({editingEntry.unitName || 'grams'})
+                </Label>
                 <Input
-                  id="edit-food-grams"
+                  id="edit-food-qty"
                   type="number"
-                  step="5"
-                  min="1"
+                  step={
+                    editingEntry.unitName === 'pieces' || editingEntry.unitName === 'slices'
+                      ? '0.5'
+                      : '5'
+                  }
+                  min={
+                    editingEntry.unitName === 'pieces' || editingEntry.unitName === 'slices'
+                      ? '0.25'
+                      : '1'
+                  }
                   max="5000"
-                  value={editingEntry.quantityGramsInput}
+                  value={editingEntry.unitQuantityInput}
                   onChange={(e) =>
-                    setEditingEntry({ ...editingEntry, quantityGramsInput: e.target.value })
+                    setEditingEntry({ ...editingEntry, unitQuantityInput: e.target.value })
                   }
                 />
               </div>

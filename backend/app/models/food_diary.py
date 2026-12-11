@@ -39,6 +39,8 @@ class FoodDiary(Base):
     meal_type: Mapped[str] = mapped_column(String(30), nullable=False)
     quantity: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
     quantity_grams: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
+    unit_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unit_name: Mapped[str | None] = mapped_column(String(30), nullable=True)
     food_name_snapshot: Mapped[str] = mapped_column(String(120), nullable=False)
     serving_size_snapshot: Mapped[str] = mapped_column(String(60), nullable=False)
     total_calories: Mapped[float] = mapped_column(Float, nullable=False)

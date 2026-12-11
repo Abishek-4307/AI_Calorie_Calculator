@@ -32,6 +32,7 @@ from app.services.calorie_service import (
     FullCaloriePlanInput,
     build_calorie_plan,
 )
+from app.services.unit_utils import compute_grams_per_unit, format_serving_snapshot
 
 router = APIRouter(prefix="/api/diary", tags=["Food Diary"])
 
@@ -362,15 +363,36 @@ def add_diary_entry(
         )
 
     base_serving_g = food.default_serving_size if food.default_serving_size and food.default_serving_size > 0 else 100.0
+    grams_per_unit = compute_grams_per_unit(
+        food.default_serving_size,
+        getattr(food, "reference_quantity", None),
+        getattr(food, "unit_type", None),
+    )
+    resolved_unit_name = (payload.unit_name or getattr(food, "serving_unit", None) or "grams").strip()
+
     if payload.quantity_grams is not None:
         grams = round(float(payload.quantity_grams), 2)
         multiplier = round(grams / base_serving_g, 3)
-        serving_snapshot = f"{round(grams, 1)} g"
+        unit_qty = (
+            round(float(payload.unit_quantity), 2)
+            if payload.unit_quantity is not None
+            else round(grams / grams_per_unit, 2)
+        )
+    elif payload.unit_quantity is not None:
+        unit_qty = round(float(payload.unit_quantity), 2)
+        grams = round(unit_qty * grams_per_unit, 2)
+        if grams <= 0 or grams > 5000:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Computed weight must be greater than 0 g and at most 5,000 g.",
+            )
+        multiplier = round(grams / base_serving_g, 3)
     else:
         multiplier = round(float(payload.quantity or 1.0), 3)
         grams = round(base_serving_g * multiplier, 2)
-        serving_snapshot = f"{round(grams, 1)} g ({food.default_serving_unit})"
+        unit_qty = round(grams / grams_per_unit, 2)
 
+    serving_snapshot = format_serving_snapshot(unit_qty, resolved_unit_name, grams)
     totals = _compute_nutritional_totals_from_grams(food, grams)
     consumed_ts = payload.consumed_at or datetime.now(timezone.utc)
 
@@ -380,6 +402,8 @@ def add_diary_entry(
         meal_type=payload.meal_type,
         quantity=max(0.01, multiplier),
         quantity_grams=grams,
+        unit_quantity=unit_qty,
+        unit_name=resolved_unit_name[:30],
         food_name_snapshot=food.food_name,
         serving_size_snapshot=serving_snapshot[:60],
         source=payload.source,
@@ -425,26 +449,48 @@ def update_diary_entry(
 
     # Scale from existing entry snapshot so updating the foods catalog later never alters historical records
     old_grams = entry.quantity_grams if entry.quantity_grams and entry.quantity_grams > 0 else 100.0
-    if payload.quantity_grams is not None:
+    old_unit_qty = entry.unit_quantity if entry.unit_quantity and entry.unit_quantity > 0 else old_grams
+    active_unit_name = (payload.unit_name or entry.unit_name or "grams").strip()
+
+    ratio: float | None = None
+    if payload.unit_quantity is not None and payload.quantity_grams is None:
+        new_unit_qty = round(float(payload.unit_quantity), 2)
+        ratio = new_unit_qty / old_unit_qty
+        new_grams = round(old_grams * ratio, 2)
+        if new_grams <= 0 or new_grams > 5000:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Updated weight must be greater than 0 g and at most 5,000 g.",
+            )
+        entry.quantity = max(0.01, round(entry.quantity * ratio, 3))
+    elif payload.quantity_grams is not None:
         new_grams = round(float(payload.quantity_grams), 2)
         ratio = new_grams / old_grams
-        mult_ratio = new_grams / old_grams
-        entry.quantity = max(0.01, round(entry.quantity * mult_ratio, 3))
-        entry.quantity_grams = new_grams
-        entry.serving_size_snapshot = f"{round(new_grams, 1)} g"
-        entry.total_calories = round(entry.total_calories * ratio, 2)
-        entry.total_protein = round(entry.total_protein * ratio, 2)
-        entry.total_carbohydrates = round(entry.total_carbohydrates * ratio, 2)
-        entry.total_fat = round(entry.total_fat * ratio, 2)
-        entry.total_fiber = round(entry.total_fiber * ratio, 2)
+        new_unit_qty = (
+            round(float(payload.unit_quantity), 2)
+            if payload.unit_quantity is not None
+            else (
+                new_grams
+                if active_unit_name.lower() in ("grams", "gram", "g")
+                else round(old_unit_qty * ratio, 2)
+            )
+        )
+        entry.quantity = max(0.01, round(entry.quantity * ratio, 3))
     elif payload.quantity is not None:
         old_mult = entry.quantity if entry.quantity and entry.quantity > 0 else 1.0
         new_mult = round(float(payload.quantity), 3)
         ratio = new_mult / old_mult
         new_grams = round(old_grams * ratio, 2)
+        new_unit_qty = round(old_unit_qty * ratio, 2)
         entry.quantity = new_mult
+
+    if ratio is not None:
         entry.quantity_grams = new_grams
-        entry.serving_size_snapshot = f"{round(new_grams, 1)} g"
+        entry.unit_quantity = new_unit_qty
+        entry.unit_name = active_unit_name[:30]
+        entry.serving_size_snapshot = format_serving_snapshot(
+            new_unit_qty, active_unit_name, new_grams
+        )[:60]
         entry.total_calories = round(entry.total_calories * ratio, 2)
         entry.total_protein = round(entry.total_protein * ratio, 2)
         entry.total_carbohydrates = round(entry.total_carbohydrates * ratio, 2)

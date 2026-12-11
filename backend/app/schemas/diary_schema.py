@@ -51,7 +51,18 @@ class DiaryCreateRequest(BaseModel):
         default=None,
         gt=0,
         le=50,
-        description="Optional serving multiplier when quantity_grams is omitted",
+        description="Optional serving multiplier when quantity_grams and unit_quantity are omitted",
+    )
+    unit_quantity: float | None = Field(
+        default=None,
+        gt=0,
+        le=5000,
+        description="Quantity entered in food's natural serving unit (e.g. 3 pieces, 250 ml, 150 grams)",
+    )
+    unit_name: str | None = Field(
+        default=None,
+        max_length=30,
+        description="Unit name snapshot (pieces, slices, grams, ml)",
     )
     consumed_at: datetime | date_type | None = Field(
         default=None,
@@ -74,7 +85,7 @@ class DiaryCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def ensure_quantity_present(self):
-        if self.quantity_grams is None and self.quantity is None:
+        if self.quantity_grams is None and self.unit_quantity is None and self.quantity is None:
             self.quantity = 1.0
         return self
 
@@ -83,6 +94,8 @@ class DiaryUpdateRequest(BaseModel):
     meal_type: str | None = Field(default=None, description="Updated meal category")
     quantity_grams: float | None = Field(default=None, gt=0, le=5000, description="Updated weight in grams")
     quantity: float | None = Field(default=None, gt=0, le=50, description="Updated serving multiplier")
+    unit_quantity: float | None = Field(default=None, gt=0, le=5000, description="Updated quantity in unit_name")
+    unit_name: str | None = Field(default=None, max_length=30, description="Updated unit label")
     consumed_at: datetime | date_type | None = Field(
         default=None,
         description="Updated consumption date (cannot be in the future)",
@@ -110,6 +123,8 @@ class DiaryEntryResponse(BaseModel):
     meal_type: str
     quantity: float
     quantity_grams: float
+    unit_quantity: float | None = None
+    unit_name: str | None = None
     food_name_snapshot: str
     serving_size_snapshot: str
     total_calories: float

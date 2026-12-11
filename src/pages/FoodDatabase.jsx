@@ -27,6 +27,11 @@ import { FoodCard } from '@/components/FoodCard'
 import { SAMPLE_FOODS } from '@/data/sampleFoods'
 import { MEAL_SECTIONS, useApp } from '@/context/AppContext'
 import { api } from '@/services/api'
+import {
+  formatNumberCompact,
+  formatUnitDisplay,
+  getFoodUnitMeta,
+} from '@/utils/foodUnits'
 import { toast } from 'sonner'
 
 const CATEGORY_TABS = [
@@ -36,6 +41,8 @@ const CATEGORY_TABS = [
   'North Indian',
   'Rice',
   'Protein',
+  'Dairy',
+  'Non-Vegetarian',
   'Fruits',
   'Vegetables',
   'Snacks',
@@ -73,6 +80,10 @@ function normalizeFood(item) {
     fiber_per_100g: item.fiber_per_100g ?? item.fiber ?? 0,
     default_serving_size: item.default_serving_size ?? 100,
     default_serving_unit: item.default_serving_unit ?? item.serving_size ?? '100 g',
+    serving_unit: item.serving_unit,
+    unit_type: item.unit_type,
+    reference_quantity: item.reference_quantity,
+    grams_per_unit: item.grams_per_unit,
     serving_options: item.serving_options || [
       { label: item.default_serving_unit || '100 g', grams: item.default_serving_size || 100 },
       { label: '100 g', grams: 100 },
@@ -101,8 +112,8 @@ export default function FoodDatabase() {
 
   // Food Details & Quantity Calculator Modal state
   const [selectedFood, setSelectedFood] = useState(null)
-  const [unitMode, setUnitMode] = useState('grams') // 'grams' | 'serving'
-  const [quantityInput, setQuantityInput] = useState('100')
+  const [unitMode, setUnitMode] = useState('unit') // 'unit' | 'grams' | 'serving'
+  const [quantityInput, setQuantityInput] = useState('1')
   const [selectedServingIdx, setSelectedServingIdx] = useState('0')
   const [calculatedResult, setCalculatedResult] = useState(null)
   const [isCalculating, setIsCalculating] = useState(false)
@@ -180,18 +191,21 @@ export default function FoodDatabase() {
   }, [searchQuery])
 
   const openFoodDetails = async (food) => {
+    const initialMeta = getFoodUnitMeta(food)
     setSelectedFood(food)
-    setUnitMode('serving')
+    setUnitMode('unit')
     setSelectedServingIdx('0')
-    setQuantityInput('1')
+    setQuantityInput(String(initialMeta.referenceQuantity))
     setCalculatedResult(null)
     setIsCalculating(true)
     try {
       const detail = normalizeFood(await api.getFoodById(food.food_id))
+      const meta = getFoodUnitMeta(detail)
       setSelectedFood(detail)
+      setQuantityInput(String(meta.referenceQuantity))
       const calc = await api.calculateFoodNutrition({
         food_id: detail.food_id,
-        quantity_grams: detail.default_serving_size,
+        unit_quantity: meta.referenceQuantity,
       })
       setCalculatedResult(calc)
     } catch (err) {
@@ -207,6 +221,13 @@ export default function FoodDatabase() {
     let payload
     if (overrideGrams !== null) {
       payload = { food_id: selectedFood.food_id, quantity_grams: overrideGrams }
+    } else if (unitMode === 'unit') {
+      const qty = Number(quantityInput)
+      if (!qty || qty <= 0) {
+        toast.error('Please enter a valid quantity greater than 0.')
+        return
+      }
+      payload = { food_id: selectedFood.food_id, unit_quantity: qty }
     } else if (unitMode === 'grams') {
       const g = Number(quantityInput)
       if (!g || g <= 0 || g > 5000) {
@@ -263,14 +284,26 @@ export default function FoodDatabase() {
     }
   }
 
-  const handleAddToDiary = async (food, mealName) => {
+  const handleAddToDiary = async (
+    food,
+    mealName,
+    unitQty = null,
+    gramsOverride = null,
+    unitNameOverride = null
+  ) => {
+    const meta = getFoodUnitMeta(food)
+    const resolvedUnitQty = unitQty ?? meta.referenceQuantity
+    const resolvedUnitName = unitNameOverride ?? meta.servingUnit
+    const resolvedGrams = gramsOverride ?? food.default_serving_size ?? 100
+    const displayLabel = formatUnitDisplay(resolvedUnitQty, resolvedUnitName, resolvedGrams)
     try {
       await addFoodToMeal(mealName, {
         food_id: food.food_id,
         name: food.name,
-        quantity: food.serving,
-        quantity_grams: food.default_serving_size || 100,
-        quantityMultiplier: 1,
+        quantity: displayLabel,
+        quantity_grams: resolvedGrams,
+        unit_quantity: resolvedUnitQty,
+        unit_name: resolvedUnitName,
         calories: food.calories,
         protein: food.protein,
         carbs: food.carbs,
@@ -278,7 +311,7 @@ export default function FoodDatabase() {
         fiber: food.fiber ?? 0,
         source: 'manual_search',
       })
-      toast.success(`Added ${food.name} to ${mealName}`)
+      toast.success(`Added ${food.name} (${displayLabel}) to ${mealName}`)
     } catch (err) {
       toast.error(err.message || 'Unable to add food to diary.')
     }
@@ -286,6 +319,10 @@ export default function FoodDatabase() {
 
   const handleAddCalculatedToDiary = async () => {
     if (!selectedFood || !calculatedResult) return
+    const meta = getFoodUnitMeta(selectedFood)
+    const unitQty = calculatedResult.unit_quantity ?? meta.referenceQuantity
+    const unitName = calculatedResult.serving_unit ?? meta.servingUnit
+    const displayLabel = formatUnitDisplay(unitQty, unitName, calculatedResult.quantity_grams)
     const multiplier = Number(
       (calculatedResult.quantity_grams / selectedFood.default_serving_size).toFixed(2)
     )
@@ -293,8 +330,10 @@ export default function FoodDatabase() {
       await addFoodToMeal(modalMeal, {
         food_id: selectedFood.food_id,
         name: selectedFood.name,
-        quantity: `${calculatedResult.quantity_grams} g`,
+        quantity: displayLabel,
         quantity_grams: calculatedResult.quantity_grams,
+        unit_quantity: unitQty,
+        unit_name: unitName,
         quantityMultiplier: multiplier > 0 ? multiplier : 1,
         calories: calculatedResult.calories,
         protein: calculatedResult.protein,
@@ -304,7 +343,7 @@ export default function FoodDatabase() {
         source: 'manual_search',
       })
       toast.success(
-        `Added ${selectedFood.name} (${calculatedResult.quantity_grams} g) to ${modalMeal}`
+        `Added ${selectedFood.name} (${displayLabel}) to ${modalMeal}`
       )
       setSelectedFood(null)
     } catch (err) {
@@ -583,7 +622,14 @@ export default function FoodDatabase() {
                         id="calc-qty-input"
                         type="number"
                         min="0.25"
-                        step={unitMode === 'grams' ? '10' : '0.5'}
+                        step={
+                          unitMode === 'grams'
+                            ? '10'
+                            : getFoodUnitMeta(selectedFood).unitType === 'count' ||
+                                unitMode === 'serving'
+                              ? '0.5'
+                              : '5'
+                        }
                         value={quantityInput}
                         onChange={(e) => setQuantityInput(e.target.value)}
                       />
@@ -593,9 +639,19 @@ export default function FoodDatabase() {
                       <Label htmlFor="calc-unit-select">Serving Unit</Label>
                       <Select
                         id="calc-unit-select"
-                        value={unitMode === 'grams' ? 'grams' : selectedServingIdx}
+                        value={
+                          unitMode === 'unit'
+                            ? 'unit'
+                            : unitMode === 'grams'
+                              ? 'grams'
+                              : selectedServingIdx
+                        }
                         onChange={(e) => {
-                          if (e.target.value === 'grams') {
+                          const meta = getFoodUnitMeta(selectedFood)
+                          if (e.target.value === 'unit') {
+                            setUnitMode('unit')
+                            setQuantityInput(String(meta.referenceQuantity))
+                          } else if (e.target.value === 'grams') {
                             setUnitMode('grams')
                             setQuantityInput(String(selectedFood.default_serving_size))
                           } else {
@@ -605,6 +661,9 @@ export default function FoodDatabase() {
                           }
                         }}
                       >
+                        <option value="unit">
+                          {getFoodUnitMeta(selectedFood).servingUnit} (default)
+                        </option>
                         <option value="grams">Grams (g)</option>
                         {selectedFood.serving_options?.map((opt, idx) => (
                           <option key={`${opt.label}-${idx}`} value={String(idx)}>
@@ -636,7 +695,13 @@ export default function FoodDatabase() {
                   <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
                     <div className="flex items-center justify-between">
                       <p className="text-sm font-semibold text-emerald-950">
-                        Total for {calculatedResult.quantity_grams} g
+                        Total for{' '}
+                        {formatUnitDisplay(
+                          calculatedResult.unit_quantity,
+                          calculatedResult.serving_unit,
+                          calculatedResult.quantity_grams
+                        )}{' '}
+                        ({formatNumberCompact(calculatedResult.quantity_grams)} g)
                       </p>
                       <Badge variant="soft">
                         {Math.round((calculatedResult.calories / targets.dailyCalories) * 100)}% of
